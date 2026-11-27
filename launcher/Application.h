@@ -38,6 +38,7 @@
 #pragma once
 
 #include <memory>
+#include <vector>
 
 #include <QApplication>
 #include <QDateTime>
@@ -52,6 +53,7 @@
 #include "minecraft/auth/MinecraftAccount.h"
 
 class LaunchController;
+class LaunchTask;
 class LocalPeer;
 class InstanceWindow;
 class MainWindow;
@@ -219,7 +221,15 @@ class Application : public QApplication {
                 std::shared_ptr<MinecraftTarget> targetToJoin = nullptr,
                 shared_qobject_ptr<MinecraftAccount> accountToUse = nullptr,
                 const QString& offlineName = QString());
+    bool launchMultiple(BaseInstance* instance,
+                        const QList<shared_qobject_ptr<MinecraftAccount>>& accounts,
+                        int copiesPerAccount = 1,
+                        LaunchMode mode = LaunchMode::Normal,
+                        int staggerDelayMs = 800,
+                        std::shared_ptr<MinecraftTarget> targetToJoin = nullptr,
+                        const QString& offlineName = QString());
     bool kill(BaseInstance* instance);
+    bool killSession(BaseInstance* instance, LaunchTask* task);
     void closeCurrentWindow();
 
    private slots:
@@ -281,7 +291,7 @@ class Application : public QApplication {
     // FIXME: attach to instances instead.
     struct InstanceXtras {
         InstanceWindow* window = nullptr;
-        std::unique_ptr<LaunchController> controller;
+        std::vector<std::unique_ptr<LaunchController>> controllers;
     };
     std::map<QString, InstanceXtras> m_instanceExtras;
     mutable QMutex m_instanceExtrasMutex;

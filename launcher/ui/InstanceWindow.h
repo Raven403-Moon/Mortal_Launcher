@@ -74,6 +74,7 @@ class InstanceWindow : public QMainWindow, public BasePageContainer {
    private slots:
     void instanceLaunchTaskChanged(LaunchTask* proc);
     void runningStateChanged(bool running);
+    void onRunningSessionCountChanged(int count);
     void on_instanceStatusChanged(BaseInstance::Status, BaseInstance::Status newStatus);
 
    protected:
@@ -81,6 +82,8 @@ class InstanceWindow : public QMainWindow, public BasePageContainer {
 
    private:
     void updateButtons();
+    void updateWindowTitleText();
+    void handleKillClicked();
 
    private:
     LaunchTask* m_proc;

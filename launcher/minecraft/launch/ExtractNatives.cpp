@@ -66,7 +66,7 @@ void ExtractNatives::executeTask()
         return;
     }
 
-    auto outputPath = instance->getNativePath();
+    auto outputPath = m_parent->effectiveNativePath();
     FS::ensureFolderPathExists(outputPath);
     auto javaVersion = instance->getJavaVersion();
     bool jniHackEnabled = javaVersion.major() >= 8;
@@ -83,8 +83,7 @@ void ExtractNatives::executeTask()
 
 void ExtractNatives::finalize()
 {
-    auto instance = m_parent->instance();
-    QString target_dir = FS::PathCombine(instance->instanceRoot(), "natives/");
+    QString target_dir = m_parent->effectiveNativePath();
     QDir dir(target_dir);
     dir.removeRecursively();
 }

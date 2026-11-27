@@ -64,6 +64,7 @@
 #include "minecraft/launch/ExtractNatives.h"
 #include "minecraft/launch/LauncherPartLaunch.h"
 #include "minecraft/launch/ModMinecraftJar.h"
+#include "minecraft/launch/PrepareSessionOverlay.h"
 #include "minecraft/launch/PrintInstanceInfo.h"
 #include "minecraft/launch/ReconstructAssets.h"
 #include "minecraft/launch/ScanModFolders.h"
@@ -77,6 +78,8 @@
 #include "java/JavaUtils.h"
 
 #include "icons/IconList.h"
+#include "minecraft/auth/AccountList.h"
+#include "ui/dialogs/MultiLaunchDialog.h"
 
 #include "mod/ModFolderModel.h"
 #include "mod/ResourcePackFolderModel.h"
@@ -95,6 +98,7 @@
 #include <QMainWindow>
 #include <QScreen>
 #include <QStandardPaths>
+#include <QUuid>
 #include <QWindow>
 
 #ifdef Q_OS_LINUX
@@ -310,6 +314,44 @@ void MinecraftInstance::populateLaunchMenu(QMenu* menu)
 {
     QAction* normalLaunch = menu->addAction(tr("&Launch"));
     normalLaunch->setShortcut(QKeySequence::Open);
+
+    QMenu* accountSubmenu = menu->addMenu(tr("Launch with &Account"));
+    connect(accountSubmenu, &QMenu::aboutToShow, menu, [this, accountSubmenu] {
+        accountSubmenu->clear();
+        auto* accounts = APPLICATION->accounts();
+        if (!accounts || accounts->count() == 0) {
+            QAction* noneAction = accountSubmenu->addAction(tr("No accounts added"));
+            noneAction->setEnabled(false);
+            return;
+        }
+        for (int i = 0; i < accounts->count(); ++i) {
+            const MinecraftAccountPtr acc = accounts->at(i);
+            if (!acc) {
+                continue;
+            }
+            QString label = acc->profileName().isEmpty() ? tr("Unnamed Account") : acc->profileName();
+            if (acc->isInUse()) {
+                label += tr(" [Active]");
+            }
+            QAction* accAction = accountSubmenu->addAction(label);
+            const auto face = acc->getFace();
+            accAction->setIcon(face.isNull() ? QIcon::fromTheme("noaccount") : QIcon(face));
+            connect(accAction, &QAction::triggered, this, [this, acc] {
+                APPLICATION->launch(this, LaunchMode::Normal, nullptr, acc);
+            });
+        }
+    });
+
+    QAction* multiLaunch = menu->addAction(tr("&Multi-Account Launch..."));
+    connect(multiLaunch, &QAction::triggered, this, [this, menu] {
+        MultiLaunchDialog dlg(this, menu->parentWidget());
+        if (dlg.exec() == QDialog::Accepted) {
+            APPLICATION->launchMultiple(this, dlg.selectedAccounts(), dlg.copiesPerAccount(), dlg.selectedLaunchMode(),
+                                        dlg.staggerDelayMs(), nullptr, dlg.offlineName());
+        }
+    });
+
+    menu->addSeparator();
     QAction* normalLaunchOffline = menu->addAction(tr("Launch &Offline"));
     normalLaunchOffline->setShortcut(QKeySequence(tr("Ctrl+Shift+O")));
     QAction* normalLaunchDemo = menu->addAction(tr("Launch &Demo"));
@@ -471,11 +513,12 @@ QDir MinecraftInstance::versionsPath() const
     return QDir::current().absoluteFilePath("versions");
 }
 
-QStringList MinecraftInstance::getClassPath()
+QStringList MinecraftInstance::getClassPath(const QString& binDirOverride)
 {
     QStringList jars, nativeJars;
     auto profile = m_components->getProfile();
-    profile->getLibraryFiles(runtimeContext(), jars, nativeJars, getLocalLibraryPath(), binRoot());
+    const QString effectiveBin = binDirOverride.isEmpty() ? binRoot() : binDirOverride;
+    profile->getLibraryFiles(runtimeContext(), jars, nativeJars, getLocalLibraryPath(), effectiveBin);
     return jars;
 }
 
@@ -747,7 +790,9 @@ QProcessEnvironment MinecraftInstance::createLaunchEnvironment()
     return env;
 }
 
-QStringList MinecraftInstance::processMinecraftArgs(AuthSessionPtr session, MinecraftTarget::Ptr targetToJoin) const
+QStringList MinecraftInstance::processMinecraftArgs(AuthSessionPtr session,
+                                                   MinecraftTarget::Ptr targetToJoin,
+                                                   const QString& gameDirOverride) const
 {
     auto profile = m_components->getProfile();
     auto args = profile->getMinecraftArguments().split(' ', Qt::SkipEmptyParts);
@@ -768,7 +813,7 @@ QStringList MinecraftInstance::processMinecraftArgs(AuthSessionPtr session, Mine
         }
     }
 
-    QMap<QString, QString> tokenMapping = makeProfileVarMapping(profile);
+    QMap<QString, QString> tokenMapping = makeProfileVarMapping(profile, gameDirOverride);
 
     // yggdrasil!
     if (session) {
@@ -791,7 +836,10 @@ QStringList MinecraftInstance::processMinecraftArgs(AuthSessionPtr session, Mine
     return args;
 }
 
-QString MinecraftInstance::createLaunchScript(AuthSessionPtr session, MinecraftTarget::Ptr targetToJoin)
+QString MinecraftInstance::createLaunchScript(AuthSessionPtr session,
+                                              MinecraftTarget::Ptr targetToJoin,
+                                              const QString& gameDirOverride,
+                                              const QString& sessionLabel)
 {
     QString launchScript;
 
@@ -820,8 +868,8 @@ QString MinecraftInstance::createLaunchScript(AuthSessionPtr session, MinecraftT
     }
 
     // generic minecraft params
-    for (auto param : processMinecraftArgs(session, nullptr /* When using a launch script, the server parameters are handled by it*/
-                                           )) {
+    for (auto param : processMinecraftArgs(session, nullptr /* When using a launch script, the server parameters are handled by it*/,
+                                           gameDirOverride)) {
         launchScript += "param " + param + "\n";
     }
 
@@ -852,7 +900,8 @@ QString MinecraftInstance::createLaunchScript(AuthSessionPtr session, MinecraftT
             windowParams =
                 QString("%1x%2").arg(settings()->get("MinecraftWinWidth").toInt()).arg(settings()->get("MinecraftWinHeight").toInt());
         }
-        launchScript += "windowTitle " + windowTitle() + "\n";
+        const QString titleWithSession = sessionLabel.isEmpty() ? windowTitle() : QString("%1 [%2]").arg(windowTitle(), sessionLabel);
+        launchScript += "windowTitle " + titleWithSession + "\n";
         launchScript += "windowParams " + windowParams + "\n";
     }
 
@@ -1046,7 +1095,8 @@ QMap<QString, QString> MinecraftInstance::createCensorFilterFromSession(AuthSess
     return filter;
 }
 
-QMap<QString, QString> MinecraftInstance::makeProfileVarMapping(std::shared_ptr<LaunchProfile> profile) const
+QMap<QString, QString> MinecraftInstance::makeProfileVarMapping(std::shared_ptr<LaunchProfile> profile,
+                                                                 const QString& gameDirOverride) const
 {
     QMap<QString, QString> result;
 
@@ -1054,11 +1104,13 @@ QMap<QString, QString> MinecraftInstance::makeProfileVarMapping(std::shared_ptr<
     result["version_name"] = profile->getMinecraftVersion();
     result["version_type"] = profile->getMinecraftVersionType();
 
-    QString absRootDir = QDir(gameRoot()).absolutePath();
+    const QString effectiveGameDir = gameDirOverride.isEmpty() ? gameRoot() : gameDirOverride;
+    QString absRootDir = QDir(effectiveGameDir).absolutePath();
     result["game_directory"] = absRootDir;
     QString absAssetsDir = QDir("assets/").absolutePath();
+    const QString effectiveResDir = gameDirOverride.isEmpty() ? resourcesDir() : FS::PathCombine(effectiveGameDir, "resources");
     auto assets = profile->getMinecraftAssets();
-    result["game_assets"] = AssetsUtils::getAssetsDir(assets->id, resourcesDir()).absolutePath();
+    result["game_assets"] = AssetsUtils::getAssetsDir(assets->id, effectiveResDir).absolutePath();
 
     // 1.7.3+ assets tokens
     result["assets_root"] = absAssetsDir;
@@ -1108,6 +1160,9 @@ QString MinecraftInstance::getStatusbarDescription()
     if (hasCrashed()) {
         description.append(tr(", has crashed."));
     }
+    if (const int activeCount = runningSessionCount(); activeCount > 0) {
+        description.append(tr(", %n session(s) running", "", activeCount));
+    }
     return description;
 }
 
@@ -1131,11 +1186,38 @@ LaunchTask* MinecraftInstance::createLaunchTask(AuthSessionPtr session, Minecraf
     auto process = LaunchTask::create(this);
     auto pptr = process.get();
 
-    APPLICATION->icons()->saveIcon(iconKey(), FS::PathCombine(gameRoot(), "icon.png"), "PNG");
+    const bool useOverlay = hasPrimarySessionActive();
+    const int sessionIndex = allocateSessionIndex();
+    const QString sessionId = QString("s%1_%2").arg(sessionIndex).arg(QUuid::createUuid().toString(QUuid::Id128).left(8));
+    const QString accountName = session ? session->player_name : QString();
+    const QString effectiveGameRoot = useOverlay ? FS::PathCombine(instanceRoot(), ".sessions", sessionId) : gameRoot();
+    const QString effectiveNativePath = useOverlay ? FS::PathCombine(instanceRoot(), ".sessions", sessionId + "_natives") : getNativePath();
+
+    pptr->setSessionMetadata(sessionId, sessionIndex, accountName, useOverlay, effectiveGameRoot, effectiveNativePath);
+
+    if (!isRunning()) {
+        const QString staleSessionsDir = FS::PathCombine(instanceRoot(), ".sessions");
+        if (QFileInfo::exists(staleSessionsDir)) {
+            FS::removeSessionOverlay(staleSessionsDir);
+        }
+    }
+
+    if (!useOverlay) {
+        if (auto* app = APPLICATION_DYN; app && app->icons()) {
+            app->icons()->saveIcon(iconKey(), FS::PathCombine(effectiveGameRoot, "icon.png"), "PNG");
+        }
+    }
 
     // print a header
     {
-        process->appendStep(makeShared<TextPrint>(pptr, "Minecraft folder is:\n  " + gameRoot() + "\n", MessageLevel::Launcher));
+        const QString modeDesc = useOverlay ? QString("isolated overlay (master: %1)").arg(gameRoot()) : QString("primary");
+        process->appendStep(makeShared<TextPrint>(
+            pptr, QString("Session: %1 [%2]\nMinecraft folder is:\n  %3\n").arg(pptr->sessionLabel(), modeDesc, effectiveGameRoot),
+            MessageLevel::Launcher));
+    }
+
+    if (useOverlay) {
+        process->appendStep(makeShared<PrepareSessionOverlay>(pptr, gameRoot(), effectiveGameRoot, effectiveNativePath));
     }
 
     // create the .minecraft folder and server-resource-packs (workaround for Minecraft bug MCL-3732)
@@ -1180,7 +1262,7 @@ LaunchTask* MinecraftInstance::createLaunchTask(AuthSessionPtr session, Minecraf
     // run pre-launch command if that's needed
     if (getPreLaunchCommand().size()) {
         auto step = makeShared<PreLaunchCommand>(pptr);
-        step->setWorkingDirectory(gameRoot());
+        step->setWorkingDirectory(effectiveGameRoot);
         process->appendStep(step);
     }
 
@@ -1227,7 +1309,7 @@ LaunchTask* MinecraftInstance::createLaunchTask(AuthSessionPtr session, Minecraf
     {
         // actually launch the game
         auto step = makeShared<LauncherPartLaunch>(pptr);
-        step->setWorkingDirectory(gameRoot());
+        step->setWorkingDirectory(effectiveGameRoot);
         step->setAuthSession(session);
         step->setTargetToJoin(targetToJoin);
         process->appendStep(step);
@@ -1236,7 +1318,7 @@ LaunchTask* MinecraftInstance::createLaunchTask(AuthSessionPtr session, Minecraf
     // run post-exit command if that's needed
     if (getPostExitCommand().size()) {
         auto step = makeShared<PostLaunchCommand>(pptr);
-        step->setWorkingDirectory(gameRoot());
+        step->setWorkingDirectory(effectiveGameRoot);
         process->appendStep(step);
     }
     if (session) {
@@ -1245,9 +1327,8 @@ LaunchTask* MinecraftInstance::createLaunchTask(AuthSessionPtr session, Minecraf
     if (m_settings->get("QuitAfterGameStop").toBool()) {
         process->appendStep(makeShared<QuitAfterGameStop>(pptr));
     }
-    m_launchProcess = std::move(process);
-    emit launchTaskChanged(m_launchProcess.get());
-    return m_launchProcess.get();
+    addLaunchTask(std::move(process));
+    return pptr;
 }
 
 JavaVersion MinecraftInstance::getJavaVersion()

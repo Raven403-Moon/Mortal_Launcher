@@ -43,13 +43,11 @@
 #include <QDir>
 #include <QStandardPaths>
 #include <variant>
+#include "FileSystem.h"
 #include "MessageLevel.h"
 #include "tasks/Task.h"
 
-void LaunchTask::init()
-{
-    m_instance->setRunning(true);
-}
+void LaunchTask::init() {}
 
 std::unique_ptr<LaunchTask> LaunchTask::create(MinecraftInstance* inst)
 {
@@ -59,6 +57,79 @@ std::unique_ptr<LaunchTask> LaunchTask::create(MinecraftInstance* inst)
 }
 
 LaunchTask::LaunchTask(MinecraftInstance* instance) : m_instance(instance) {}
+
+void LaunchTask::setSessionMetadata(const QString& sessionId,
+                                    int sessionIndex,
+                                    const QString& accountDisplayName,
+                                    bool isOverlaySession,
+                                    const QString& effectiveGameRoot,
+                                    const QString& effectiveNativePath)
+{
+    m_sessionId = sessionId;
+    m_sessionIndex = sessionIndex;
+    m_accountDisplayName = accountDisplayName;
+    m_isOverlaySession = isOverlaySession;
+    m_effectiveGameRoot = effectiveGameRoot;
+    m_effectiveNativePath = effectiveNativePath;
+}
+
+QString LaunchTask::sessionLabel() const
+{
+    if (m_accountDisplayName.isEmpty()) {
+        return QString("#%1").arg(m_sessionIndex);
+    }
+    return QString("#%1 - %2").arg(m_sessionIndex).arg(m_accountDisplayName);
+}
+
+QString LaunchTask::effectiveGameRoot() const
+{
+    if (!m_effectiveGameRoot.isEmpty()) {
+        return m_effectiveGameRoot;
+    }
+    return m_instance ? m_instance->gameRoot() : QString();
+}
+
+QString LaunchTask::effectiveBinRoot() const
+{
+    return FS::PathCombine(effectiveGameRoot(), "bin");
+}
+
+QString LaunchTask::effectiveNativePath() const
+{
+    if (!m_effectiveNativePath.isEmpty()) {
+        return m_effectiveNativePath;
+    }
+    return m_instance ? m_instance->getNativePath() : QString();
+}
+
+QString LaunchTask::effectiveResourcesDir() const
+{
+    return FS::PathCombine(effectiveGameRoot(), "resources");
+}
+
+QProcessEnvironment LaunchTask::effectiveEnvironment() const
+{
+    if (!m_instance) {
+        return {};
+    }
+    QProcessEnvironment env = m_instance->createEnvironment();
+    if (!m_effectiveGameRoot.isEmpty()) {
+        env.insert("INST_MC_DIR", QDir::toNativeSeparators(QDir(m_effectiveGameRoot).absolutePath()));
+    }
+    return env;
+}
+
+QProcessEnvironment LaunchTask::effectiveLaunchEnvironment() const
+{
+    if (!m_instance) {
+        return {};
+    }
+    QProcessEnvironment env = m_instance->createLaunchEnvironment();
+    if (!m_effectiveGameRoot.isEmpty()) {
+        env.insert("INST_MC_DIR", QDir::toNativeSeparators(QDir(m_effectiveGameRoot).absolutePath()));
+    }
+    return env;
+}
 
 void LaunchTask::appendStep(shared_qobject_ptr<LaunchStep> step)
 {
@@ -180,7 +251,13 @@ bool LaunchTask::abort()
             return true;
         case LaunchTask::NotStarted: {
             state = LaunchTask::Aborted;
-            emitAborted();
+            m_sessionActive = false;
+            if (m_instance) {
+                m_instance->onLaunchSessionFinished(this);
+            }
+            emit sessionStateChanged();
+            emit aborted();
+            emit finished();
             return true;
         }
         case LaunchTask::Running:
@@ -290,15 +367,36 @@ void LaunchTask::onLogLine(QString line, MessageLevel level)
 
 void LaunchTask::emitSucceeded()
 {
-    m_instance->setRunning(false);
+    state = LaunchTask::Finished;
+    m_sessionActive = false;
+    if (m_instance) {
+        m_instance->onLaunchSessionFinished(this);
+    }
+    emit sessionStateChanged();
     Task::emitSucceeded();
 }
 
 void LaunchTask::emitFailed(QString reason)
 {
-    m_instance->setRunning(false);
-    m_instance->setCrashed(true);
+    state = LaunchTask::Failed;
+    m_sessionActive = false;
+    if (m_instance) {
+        m_instance->setCrashed(true);
+        m_instance->onLaunchSessionFinished(this);
+    }
+    emit sessionStateChanged();
     Task::emitFailed(reason);
+}
+
+void LaunchTask::emitAborted()
+{
+    state = LaunchTask::Aborted;
+    m_sessionActive = false;
+    if (m_instance) {
+        m_instance->onLaunchSessionFinished(this);
+    }
+    emit sessionStateChanged();
+    Task::emitAborted();
 }
 
 QString expandVariables(const QString& input, QProcessEnvironment dict)
@@ -356,5 +454,5 @@ QString expandVariables(const QString& input, QProcessEnvironment dict)
 
 QString LaunchTask::substituteVariables(QString& cmd, bool isLaunch) const
 {
-    return expandVariables(cmd, isLaunch ? m_instance->createLaunchEnvironment() : m_instance->createEnvironment());
+    return expandVariables(cmd, isLaunch ? effectiveLaunchEnvironment() : effectiveEnvironment());
 }

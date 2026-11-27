@@ -92,25 +92,25 @@ void LauncherPartLaunch::executeTask()
         }
     }
 
-    m_launchScript = instance->createLaunchScript(m_session, m_targetToJoin);
+    m_launchScript = instance->createLaunchScript(m_session, m_targetToJoin, m_parent->effectiveGameRoot(), m_parent->sessionLabel());
     QStringList args = instance->javaArguments();
     QString allArgs = args.join(" ");
     emit logLine("Java arguments:\n  " + m_parent->censorPrivateInfo(allArgs) + "\n", MessageLevel::Launcher);
 
     auto javaPath = FS::ResolveExecutable(instance->settings()->get("JavaPath").toString());
 
-    m_process.setProcessEnvironment(instance->createLaunchEnvironment());
+    m_process.setProcessEnvironment(m_parent->effectiveLaunchEnvironment());
 
     // make detachable - this will keep the process running even if the object is destroyed
     m_process.setDetachable(true);
 
-    auto classPath = instance->getClassPath();
+    auto classPath = instance->getClassPath(m_parent->effectiveBinRoot());
     classPath.prepend(jarPath);
 
     if (!legacyJarPath.isEmpty())
         classPath.prepend(legacyJarPath);
 
-    auto natPath = instance->getNativePath();
+    auto natPath = m_parent->effectiveNativePath();
 #ifdef Q_OS_WIN
     natPath = FS::getPathNameInLocal8bit(natPath);
 #endif

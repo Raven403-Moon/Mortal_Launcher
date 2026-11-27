@@ -45,6 +45,8 @@
 namespace Ui {
 class LogPage;
 }
+class QPushButton;
+class QTabBar;
 class QTextCharFormat;
 
 class LogFormatProxyModel : public QIdentityProxyModel {
@@ -89,16 +91,28 @@ class LogPage : public QWidget, public BasePage {
     void findPreviousActivated();
 
     void onInstanceLaunchTaskChanged(LaunchTask* proc);
+    void onLaunchTaskAdded(LaunchTask* proc);
+    void onLaunchTaskRemoved(LaunchTask* proc);
+    void onSessionTabChanged(int index);
+    void onSessionTabCloseRequested(int index);
+    void onKillSessionClicked();
 
    private:
     void modelStateToUI();
     void UIToModelState();
     void setInstanceLaunchTaskChanged(LaunchTask* proc, bool initial);
+    void addSessionTab(LaunchTask* proc, bool selectTab);
+    void updateSessionTab(int index);
+    int findSessionTabIndex(LaunchTask* proc) const;
+    void updateSessionBarVisibility();
 
    private:
     Ui::LogPage* ui;
     BaseInstance* m_instance;
-    LaunchTask* m_process;
+    LaunchTask* m_process = nullptr;
+
+    QTabBar* m_sessionTabs = nullptr;
+    QPushButton* m_killSessionBtn = nullptr;
 
     LogFormatProxyModel* m_proxy;
     shared_qobject_ptr<LogModel> m_model;

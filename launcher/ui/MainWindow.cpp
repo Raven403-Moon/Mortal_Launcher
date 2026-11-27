@@ -65,6 +65,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPointer>
 #include <QProgressDialog>
 #include <QShortcut>
 #include <QStatusBar>
@@ -1609,7 +1610,7 @@ void MainWindow::instanceActivated(QModelIndex index)
 
 void MainWindow::on_actionLaunchInstance_triggered()
 {
-    if (m_selectedInstance && !m_selectedInstance->isRunning()) {
+    if (m_selectedInstance && m_selectedInstance->canLaunch()) {
         APPLICATION->launch(m_selectedInstance);
     }
 }
@@ -1621,9 +1622,44 @@ void MainWindow::activateInstance(BaseInstance* instance)
 
 void MainWindow::on_actionKillInstance_triggered()
 {
-    if (m_selectedInstance && m_selectedInstance->isRunning()) {
-        APPLICATION->kill(m_selectedInstance);
+    if (!m_selectedInstance || !m_selectedInstance->isRunning()) {
+        return;
     }
+
+    const QList<LaunchTask*> activeTasks = m_selectedInstance->activeLaunchTasks();
+    if (activeTasks.size() <= 1) {
+        APPLICATION->kill(m_selectedInstance);
+        return;
+    }
+
+    QMenu killMenu(this);
+    for (LaunchTask* task : activeTasks) {
+        if (!task) {
+            continue;
+        }
+        QString label = tr("Kill %1").arg(task->sessionLabel());
+        if (task->pid() > 0) {
+            label += QString(" (PID %1)").arg(task->pid());
+        }
+        QAction* sessionAction = killMenu.addAction(label);
+        QPointer<LaunchTask> safeTask(task);
+        connect(sessionAction, &QAction::triggered, this, [this, safeTask] {
+            if (safeTask) {
+                APPLICATION->killSession(m_selectedInstance, safeTask.data());
+            }
+        });
+    }
+    killMenu.addSeparator();
+    QAction* killAllAction = killMenu.addAction(tr("Kill All (%1)").arg(activeTasks.size()));
+    connect(killAllAction, &QAction::triggered, this, [this] {
+        APPLICATION->kill(m_selectedInstance);
+    });
+
+    QPoint menuPos = QCursor::pos();
+    if (auto* btn = ui->instanceToolBar->widgetForAction(ui->actionKillInstance)) {
+        menuPos = btn->mapToGlobal(QPoint(0, btn->height()));
+    }
+    killMenu.exec(menuPos);
 }
 
 void MainWindow::on_actionCreateInstanceShortcut_triggered()
@@ -1662,6 +1698,7 @@ void MainWindow::instanceChanged(const QModelIndex& current, [[maybe_unused]] co
     }
     if (m_selectedInstance) {
         disconnect(m_selectedInstance, &BaseInstance::runningStatusChanged, this, &MainWindow::refreshCurrentInstance);
+        disconnect(m_selectedInstance, &BaseInstance::runningSessionCountChanged, this, &MainWindow::refreshCurrentInstance);
         disconnect(m_selectedInstance, &BaseInstance::profilerChanged, this, &MainWindow::refreshCurrentInstance);
     }
     QString id = current.data(InstanceList::InstanceIDRole).toString();
@@ -1683,6 +1720,7 @@ void MainWindow::instanceChanged(const QModelIndex& current, [[maybe_unused]] co
         APPLICATION->settings()->set("SelectedInstance", m_selectedInstance->id());
 
         connect(m_selectedInstance, &BaseInstance::runningStatusChanged, this, &MainWindow::refreshCurrentInstance);
+        connect(m_selectedInstance, &BaseInstance::runningSessionCountChanged, this, &MainWindow::refreshCurrentInstance);
         connect(m_selectedInstance, &BaseInstance::profilerChanged, this, &MainWindow::refreshCurrentInstance);
     } else {
         APPLICATION->settings()->set("SelectedInstance", QString());

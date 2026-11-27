@@ -128,7 +128,10 @@ class MinecraftInstance : public BaseInstance {
     QStringList extraArguments() override;
     QStringList verboseDescription(AuthSessionPtr session, MinecraftTarget::Ptr targetToJoin) override;
     QList<Mod*> getJarMods() const;
-    QString createLaunchScript(AuthSessionPtr session, MinecraftTarget::Ptr targetToJoin);
+    QString createLaunchScript(AuthSessionPtr session,
+                               MinecraftTarget::Ptr targetToJoin,
+                               const QString& gameDirOverride = QString(),
+                               const QString& sessionLabel = QString());
     /// get arguments passed to java
     QStringList javaArguments();
     QString getLauncher();
@@ -146,20 +149,22 @@ class MinecraftInstance : public BaseInstance {
     QString getStatusbarDescription() override;
 
     // FIXME: remove
-    virtual QStringList getClassPath();
+    virtual QStringList getClassPath(const QString& binDirOverride = QString());
     // FIXME: remove
     virtual QStringList getNativeJars();
     // FIXME: remove
     virtual QString getMainClass() const;
 
     // FIXME: remove
-    virtual QStringList processMinecraftArgs(AuthSessionPtr account, MinecraftTarget::Ptr targetToJoin) const;
+    virtual QStringList processMinecraftArgs(AuthSessionPtr account,
+                                             MinecraftTarget::Ptr targetToJoin,
+                                             const QString& gameDirOverride = QString()) const;
 
     virtual JavaVersion getJavaVersion();
 
    protected:
     QMap<QString, QString> createCensorFilterFromSession(AuthSessionPtr session);
-    QMap<QString, QString> makeProfileVarMapping(std::shared_ptr<LaunchProfile> profile) const;
+    QMap<QString, QString> makeProfileVarMapping(std::shared_ptr<LaunchProfile> profile, const QString& gameDirOverride = QString()) const;
 
    protected:  // data
     std::unique_ptr<PackProfile> m_components;

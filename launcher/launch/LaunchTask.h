@@ -63,6 +63,26 @@ class LaunchTask : public Task {
 
     MinecraftInstance* instance() { return m_instance; }
 
+    void setSessionMetadata(const QString& sessionId,
+                            int sessionIndex,
+                            const QString& accountDisplayName,
+                            bool isOverlaySession,
+                            const QString& effectiveGameRoot,
+                            const QString& effectiveNativePath);
+
+    QString sessionId() const { return m_sessionId; }
+    int sessionIndex() const { return m_sessionIndex; }
+    QString accountDisplayName() const { return m_accountDisplayName; }
+    QString sessionLabel() const;
+    bool isOverlaySession() const { return m_isOverlaySession; }
+    bool isSessionActive() const { return m_sessionActive; }
+    QString effectiveGameRoot() const;
+    QString effectiveBinRoot() const;
+    QString effectiveNativePath() const;
+    QString effectiveResourcesDir() const;
+    QProcessEnvironment effectiveEnvironment() const;
+    QProcessEnvironment effectiveLaunchEnvironment() const;
+
     void setPid(qint64 pid) { m_pid = pid; }
 
     qint64 pid() { return m_pid; }
@@ -93,6 +113,7 @@ class LaunchTask : public Task {
    protected: /* methods */
     virtual void emitFailed(QString reason) override;
     virtual void emitSucceeded() override;
+    virtual void emitAborted() override;
 
    signals:
     /**
@@ -103,6 +124,8 @@ class LaunchTask : public Task {
     void requestProgress(Task* task);
 
     void requestLogging();
+
+    void sessionStateChanged();
 
    public slots:
     void onLogLines(const QStringList& lines, MessageLevel defaultLevel = MessageLevel::Launcher);
@@ -127,4 +150,11 @@ class LaunchTask : public Task {
     qint64 m_pid = -1;
     LogParser m_stdoutParser;
     LogParser m_stderrParser;
+    QString m_sessionId;
+    int m_sessionIndex = 1;
+    QString m_accountDisplayName;
+    bool m_isOverlaySession = false;
+    bool m_sessionActive = true;
+    QString m_effectiveGameRoot;
+    QString m_effectiveNativePath;
 };

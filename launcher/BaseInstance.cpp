@@ -37,6 +37,7 @@
 
 #include "BaseInstance.h"
 
+#include <algorithm>
 #include <QDebug>
 #include <QDir>
 #include <QFileInfo>
@@ -137,7 +138,10 @@ BaseInstance::BaseInstance(SettingsObject* globalSettings, std::unique_ptr<Setti
     m_settings->registerSetting("Profiler", "");
 }
 
-BaseInstance::~BaseInstance() {}
+BaseInstance::~BaseInstance()
+{
+    m_launchTasks.clear();
+}
 
 QString BaseInstance::getPreLaunchCommand()
 {
@@ -290,6 +294,27 @@ bool BaseInstance::isRunning() const
     return m_isRunning;
 }
 
+int BaseInstance::runningSessionCount() const
+{
+    int count = 0;
+    for (const auto& task : m_launchTasks) {
+        if (task && task->isSessionActive()) {
+            count++;
+        }
+    }
+    return count;
+}
+
+bool BaseInstance::hasPrimarySessionActive() const
+{
+    for (const auto& task : m_launchTasks) {
+        if (task && task->isSessionActive() && !task->isOverlaySession()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void BaseInstance::setRunning(bool running)
 {
     if (running == m_isRunning)
@@ -302,28 +327,32 @@ void BaseInstance::setRunning(bool running)
 
 void BaseInstance::setMinecraftRunning(bool running)
 {
-    if (!settings()->get("RecordGameTime").toBool()) {
-        return;
-    }
-
     if (running) {
-        m_timeStarted = QDateTime::currentDateTime();
-        setLastLaunch(m_timeStarted.toMSecsSinceEpoch());
+        if (m_runningMinecraftCount == 0 && settings()->get("RecordGameTime").toBool()) {
+            m_timeStarted = QDateTime::currentDateTime();
+            setLastLaunch(m_timeStarted.toMSecsSinceEpoch());
+        }
+        m_runningMinecraftCount++;
     } else {
-        QDateTime timeEnded = QDateTime::currentDateTime();
+        if (m_runningMinecraftCount > 0) {
+            m_runningMinecraftCount--;
+        }
+        if (m_runningMinecraftCount == 0 && settings()->get("RecordGameTime").toBool() && m_timeStarted.isValid()) {
+            QDateTime timeEnded = QDateTime::currentDateTime();
 
-        qint64 current = settings()->get("totalTimePlayed").toLongLong();
-        settings()->set("totalTimePlayed", current + m_timeStarted.secsTo(timeEnded));
-        settings()->set("lastTimePlayed", m_timeStarted.secsTo(timeEnded));
+            qint64 current = settings()->get("totalTimePlayed").toLongLong();
+            settings()->set("totalTimePlayed", current + m_timeStarted.secsTo(timeEnded));
+            settings()->set("lastTimePlayed", m_timeStarted.secsTo(timeEnded));
 
-        emit propertiesChanged(this);
+            emit propertiesChanged(this);
+        }
     }
 }
 
 int64_t BaseInstance::totalTimePlayed() const
 {
     qint64 current = m_settings->get("totalTimePlayed").toLongLong();
-    if (m_isRunning) {
+    if (m_runningMinecraftCount > 0 && m_timeStarted.isValid()) {
         QDateTime timeNow = QDateTime::currentDateTime();
         return current + m_timeStarted.secsTo(timeNow);
     }
@@ -332,7 +361,7 @@ int64_t BaseInstance::totalTimePlayed() const
 
 int64_t BaseInstance::lastTimePlayed() const
 {
-    if (m_isRunning) {
+    if (m_runningMinecraftCount > 0 && m_timeStarted.isValid()) {
         QDateTime timeNow = QDateTime::currentDateTime();
         return m_timeStarted.secsTo(timeNow);
     }
@@ -364,7 +393,7 @@ SettingsObject* BaseInstance::settings()
 
 bool BaseInstance::canLaunch() const
 {
-    return (!hasVersionBroken() && !isRunning());
+    return !hasVersionBroken();
 }
 
 bool BaseInstance::reloadSettings()
@@ -489,7 +518,103 @@ QStringList BaseInstance::extraArguments()
 
 LaunchTask* BaseInstance::getLaunchTask()
 {
-    return m_launchProcess.get();
+    for (auto it = m_launchTasks.rbegin(); it != m_launchTasks.rend(); ++it) {
+        if (*it && (*it)->isSessionActive()) {
+            return it->get();
+        }
+    }
+    return m_launchTasks.empty() ? nullptr : m_launchTasks.back().get();
+}
+
+QList<LaunchTask*> BaseInstance::launchTasks() const
+{
+    QList<LaunchTask*> result;
+    result.reserve(static_cast<qsizetype>(m_launchTasks.size()));
+    for (const auto& task : m_launchTasks) {
+        if (task) {
+            result.append(task.get());
+        }
+    }
+    return result;
+}
+
+QList<LaunchTask*> BaseInstance::activeLaunchTasks() const
+{
+    QList<LaunchTask*> result;
+    for (const auto& task : m_launchTasks) {
+        if (task && task->isSessionActive()) {
+            result.append(task.get());
+        }
+    }
+    return result;
+}
+
+int BaseInstance::allocateSessionIndex()
+{
+    if (runningSessionCount() == 0) {
+        m_nextSessionSeq = 0;
+    }
+    return ++m_nextSessionSeq;
+}
+
+void BaseInstance::addLaunchTask(std::unique_ptr<LaunchTask> task)
+{
+    if (!task) {
+        return;
+    }
+
+    // Keep finished history bounded while preserving all active sessions.
+    constexpr size_t maxFinishedHistory = 8;
+    size_t inactiveCount = 0;
+    for (const auto& existing : m_launchTasks) {
+        if (existing && !existing->isSessionActive()) {
+            inactiveCount++;
+        }
+    }
+    while (inactiveCount > maxFinishedHistory) {
+        auto it = std::find_if(m_launchTasks.begin(), m_launchTasks.end(),
+                               [](const std::unique_ptr<LaunchTask>& item) { return item && !item->isSessionActive(); });
+        if (it == m_launchTasks.end()) {
+            break;
+        }
+        LaunchTask* removedPtr = it->get();
+        emit launchTaskRemoved(removedPtr);
+        m_launchTasks.erase(it);
+        inactiveCount--;
+    }
+
+    LaunchTask* rawPtr = task.get();
+    m_launchTasks.push_back(std::move(task));
+    const int activeCount = runningSessionCount();
+    setRunning(activeCount > 0);
+    emit launchTaskAdded(rawPtr);
+    emit launchTaskChanged(rawPtr);
+    emit runningSessionCountChanged(activeCount);
+    emit propertiesChanged(this);
+}
+
+void BaseInstance::onLaunchSessionFinished(LaunchTask*)
+{
+    const int activeCount = runningSessionCount();
+    setRunning(activeCount > 0);
+    emit runningSessionCountChanged(activeCount);
+    emit propertiesChanged(this);
+}
+
+bool BaseInstance::removeFinishedLaunchTask(LaunchTask* task)
+{
+    if (!task || task->isSessionActive()) {
+        return false;
+    }
+    auto it = std::find_if(m_launchTasks.begin(), m_launchTasks.end(),
+                           [task](const std::unique_ptr<LaunchTask>& item) { return item.get() == task; });
+    if (it == m_launchTasks.end()) {
+        return false;
+    }
+    emit launchTaskRemoved(task);
+    m_launchTasks.erase(it);
+    emit launchTaskChanged(getLaunchTask());
+    return true;
 }
 
 void BaseInstance::updateRuntimeContext()

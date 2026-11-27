@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+#include <QDir>
+#include <QFileInfo>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include "FileSystem.h"
+#include "launch/LaunchStep.h"
+#include "launch/LaunchTask.h"
+#include "minecraft/MinecraftInstance.h"
+#include "minecraft/launch/PrepareSessionOverlay.h"
+#include "settings/INISettingsObject.h"
+
+namespace {
+
+class PauseLaunchStep : public LaunchStep {
+    Q_OBJECT
+   public:
+    explicit PauseLaunchStep(LaunchTask* parent) : LaunchStep(parent) {}
+
+    void executeTask() override {}
+    void complete() { emitSucceeded(); }
+};
+
+std::unique_ptr<INISettingsObject> createTestGlobalSettings(const QString& iniPath)
+{
+    auto globalSettings = std::make_unique<INISettingsObject>(iniPath);
+
+    globalSettings->registerSetting("ShowGameTime", false);
+    globalSettings->registerSetting("RecordGameTime", true);
+    globalSettings->registerSetting("PreLaunchCommand", "");
+    globalSettings->registerSetting("WrapperCommand", "");
+    globalSettings->registerSetting("PostExitCommand", "");
+    globalSettings->registerSetting("ShowConsole", false);
+    globalSettings->registerSetting("AutoCloseConsole", false);
+    globalSettings->registerSetting("ShowConsoleOnError", true);
+    globalSettings->registerSetting("LogPrePostOutput", true);
+    globalSettings->registerSetting("ConsoleMaxLines", 1000);
+    globalSettings->registerSetting("ConsoleOverflowStop", false);
+
+    globalSettings->registerSetting("JavaPath", "");
+    globalSettings->registerSetting("JvmArgs", "");
+    globalSettings->registerSetting("IgnoreJavaCompatibility", false);
+    globalSettings->registerSetting("JavaSignature", "");
+    globalSettings->registerSetting("JavaArchitecture", "");
+    globalSettings->registerSetting("JavaRealArchitecture", "");
+    globalSettings->registerSetting("JavaVersion", "");
+    globalSettings->registerSetting("JavaVendor", "");
+    globalSettings->registerSetting("LaunchMaximized", false);
+    globalSettings->registerSetting("MinecraftWinWidth", 854);
+    globalSettings->registerSetting("MinecraftWinHeight", 480);
+    globalSettings->registerSetting("MinMemAlloc", 512);
+    globalSettings->registerSetting("MaxMemAlloc", 4096);
+    globalSettings->registerSetting("PermGen", 128);
+    globalSettings->registerSetting("LowMemWarning", true);
+    globalSettings->registerSetting("UseNativeOpenAL", false);
+    globalSettings->registerSetting("CustomOpenALPath", "");
+    globalSettings->registerSetting("UseNativeGLFW", false);
+    globalSettings->registerSetting("CustomGLFWPath", "");
+    globalSettings->registerSetting("EnableFeralGamemode", false);
+    globalSettings->registerSetting("EnableMangoHud", false);
+    globalSettings->registerSetting("UseDiscreteGpu", false);
+    globalSettings->registerSetting("UseZink", false);
+    globalSettings->registerSetting("CloseAfterLaunch", false);
+    globalSettings->registerSetting("QuitAfterGameStop", false);
+    globalSettings->registerSetting("OnlineFixes", false);
+    globalSettings->registerSetting("Env", "{}");
+
+    return globalSettings;
+}
+
+}  // namespace
+
+class MultiSessionTest : public QObject {
+    Q_OBJECT
+
+   private slots:
+    void test_baseInstanceSessionTracking()
+    {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+
+        auto globalSettings = createTestGlobalSettings(FS::PathCombine(tempDir.path(), "global.cfg"));
+        const QString instRoot = FS::PathCombine(tempDir.path(), "instance1");
+        QVERIFY(FS::ensureFolderPathExists(instRoot));
+        auto instSettings = std::make_unique<INISettingsObject>(FS::PathCombine(instRoot, "instance.cfg"));
+
+        MinecraftInstance inst(globalSettings.get(), std::move(instSettings), instRoot);
+
+        QSignalSpy runningSpy(&inst, &BaseInstance::runningStatusChanged);
+        QSignalSpy countSpy(&inst, &BaseInstance::runningSessionCountChanged);
+
+        QVERIFY(inst.canLaunch());
+        QVERIFY(!inst.isRunning());
+        QCOMPARE(inst.runningSessionCount(), 0);
+        QVERIFY(!inst.hasPrimarySessionActive());
+
+        auto task1 = LaunchTask::create(&inst);
+        const int idx1 = inst.allocateSessionIndex();
+        QCOMPARE(idx1, 1);
+        task1->setSessionMetadata("s1", idx1, "PlayerOne", false, inst.gameRoot(), inst.getNativePath());
+        LaunchTask* task1Ptr = task1.get();
+        inst.addLaunchTask(std::move(task1));
+
+        QVERIFY(inst.isRunning());
+        QVERIFY(inst.canLaunch());
+        QCOMPARE(inst.runningSessionCount(), 1);
+        QVERIFY(inst.hasPrimarySessionActive());
+        QCOMPARE(task1Ptr->sessionLabel(), QString("#1 - PlayerOne"));
+
+        auto task2 = LaunchTask::create(&inst);
+        const int idx2 = inst.allocateSessionIndex();
+        QCOMPARE(idx2, 2);
+        const QString overlayRoot = FS::PathCombine(instRoot, ".sessions", "s2");
+        const QString overlayNatives = FS::PathCombine(instRoot, ".sessions", "s2_natives");
+        task2->setSessionMetadata("s2", idx2, "PlayerTwo", true, overlayRoot, overlayNatives);
+        LaunchTask* task2Ptr = task2.get();
+        inst.addLaunchTask(std::move(task2));
+
+        QVERIFY(inst.isRunning());
+        QCOMPARE(inst.runningSessionCount(), 2);
+        QVERIFY(inst.hasPrimarySessionActive());
+        QCOMPARE(task2Ptr->effectiveGameRoot(), overlayRoot);
+        QCOMPARE(task2Ptr->effectiveNativePath(), overlayNatives);
+
+        // Ending primary session leaves overlay running and opens primary slot again.
+        QVERIFY(task1Ptr->abort());
+        QVERIFY(inst.isRunning());
+        QCOMPARE(inst.runningSessionCount(), 1);
+        QVERIFY(!inst.hasPrimarySessionActive());
+
+        auto task3 = LaunchTask::create(&inst);
+        const bool useOverlay3 = inst.hasPrimarySessionActive();
+        QVERIFY(!useOverlay3);
+        const int idx3 = inst.allocateSessionIndex();
+        QCOMPARE(idx3, 3);
+        task3->setSessionMetadata("s3", idx3, "PlayerThree", useOverlay3, inst.gameRoot(), inst.getNativePath());
+        LaunchTask* task3Ptr = task3.get();
+        inst.addLaunchTask(std::move(task3));
+
+        QCOMPARE(inst.runningSessionCount(), 2);
+        QVERIFY(inst.hasPrimarySessionActive());
+
+        QVERIFY(task2Ptr->abort());
+        QCOMPARE(inst.runningSessionCount(), 1);
+        QVERIFY(inst.isRunning());
+
+        QVERIFY(task3Ptr->abort());
+        QCOMPARE(inst.runningSessionCount(), 0);
+        QVERIFY(!inst.isRunning());
+        QVERIFY(!inst.hasPrimarySessionActive());
+
+        // Sequence counter resets cleanly once all sessions have exited.
+        QCOMPARE(inst.allocateSessionIndex(), 1);
+
+        QVERIFY(runningSpy.count() >= 2);
+        QVERIFY(countSpy.count() >= 5);
+    }
+
+    void test_playtimeRefCounting()
+    {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+
+        auto globalSettings = createTestGlobalSettings(FS::PathCombine(tempDir.path(), "global.cfg"));
+        const QString instRoot = FS::PathCombine(tempDir.path(), "instance_time");
+        QVERIFY(FS::ensureFolderPathExists(instRoot));
+        auto instSettings = std::make_unique<INISettingsObject>(FS::PathCombine(instRoot, "instance.cfg"));
+
+        MinecraftInstance inst(globalSettings.get(), std::move(instSettings), instRoot);
+        QCOMPARE(inst.settings()->get("totalTimePlayed").toLongLong(), 0);
+
+        inst.setMinecraftRunning(true);
+        inst.setMinecraftRunning(true);
+        QTest::qWait(1100);
+
+        // Stopping first session must not commit elapsed time while second session runs.
+        inst.setMinecraftRunning(false);
+        QCOMPARE(inst.settings()->get("totalTimePlayed").toLongLong(), 0);
+
+        // Stopping final session commits elapsed playtime.
+        inst.setMinecraftRunning(false);
+        QVERIFY(inst.settings()->get("totalTimePlayed").toLongLong() >= 1);
+        QVERIFY(inst.settings()->get("lastTimePlayed").toLongLong() >= 1);
+    }
+
+    void test_prepareSessionOverlayIsolationAndCleanup()
+    {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+
+        auto globalSettings = createTestGlobalSettings(FS::PathCombine(tempDir.path(), "global.cfg"));
+        const QString instRoot = FS::PathCombine(tempDir.path(), "instance_overlay");
+        const QString masterGame = FS::PathCombine(instRoot, ".minecraft");
+        QVERIFY(FS::ensureFolderPathExists(FS::PathCombine(masterGame, "mods")));
+        QVERIFY(FS::ensureFolderPathExists(FS::PathCombine(masterGame, "resourcepacks")));
+        QVERIFY(FS::ensureFolderPathExists(FS::PathCombine(masterGame, "shaderpacks")));
+        QVERIFY(FS::ensureFolderPathExists(FS::PathCombine(masterGame, "saves", "world1")));
+        QVERIFY(FS::ensureFolderPathExists(FS::PathCombine(masterGame, "config")));
+
+        const QString masterMod = FS::PathCombine(masterGame, "mods", "shared-mod.jar");
+        const QString masterSave = FS::PathCombine(masterGame, "saves", "world1", "level.dat");
+        const QString masterOptions = FS::PathCombine(masterGame, "options.txt");
+        const QString masterConfig = FS::PathCombine(masterGame, "config", "mod.toml");
+        const QString masterLock = FS::PathCombine(masterGame, "config", "runtime.lock");
+
+        FS::write(masterMod, QByteArray("shared-mod-bytes"));
+        FS::write(masterSave, QByteArray("world-bytes"));
+        FS::write(masterOptions, QByteArray("fov:70\n"));
+        FS::write(FS::PathCombine(masterGame, "servers.dat"), QByteArray("servers-bytes"));
+        FS::write(masterConfig, QByteArray("enabled=true\n"));
+        FS::write(masterLock, QByteArray("locked"));
+
+        auto instSettings = std::make_unique<INISettingsObject>(FS::PathCombine(instRoot, "instance.cfg"));
+        MinecraftInstance inst(globalSettings.get(), std::move(instSettings), instRoot);
+
+        const QString sessionGame = FS::PathCombine(instRoot, ".sessions", "s2_test");
+        const QString sessionNatives = FS::PathCombine(instRoot, ".sessions", "s2_test_natives");
+
+        auto task = LaunchTask::create(&inst);
+        task->setSessionMetadata("s2_test", 2, "AltAccount", true, sessionGame, sessionNatives);
+        LaunchTask* taskPtr = task.get();
+
+        auto prepareStep = makeShared<PrepareSessionOverlay>(taskPtr, masterGame, sessionGame, sessionNatives);
+        auto pauseStep = makeShared<PauseLaunchStep>(taskPtr);
+        task->appendStep(prepareStep);
+        task->appendStep(pauseStep);
+
+        inst.addLaunchTask(std::move(task));
+        taskPtr->start();
+
+        QVERIFY(taskPtr->isSessionActive());
+        QVERIFY(QFileInfo::exists(sessionGame));
+        QVERIFY(QFileInfo::exists(sessionNatives));
+
+        // Shared asset directories must be NTFS junctions pointing to master without duplicating files.
+        QVERIFY(FS::isJunction(FS::PathCombine(sessionGame, "mods")));
+        QVERIFY(FS::isJunction(FS::PathCombine(sessionGame, "resourcepacks")));
+        QVERIFY(FS::isJunction(FS::PathCombine(sessionGame, "shaderpacks")));
+        QVERIFY(FS::isJunction(FS::PathCombine(sessionGame, "saves")));
+        QCOMPARE(FS::read(FS::PathCombine(sessionGame, "mods", "shared-mod.jar")), QByteArray("shared-mod-bytes"));
+
+        // Per-session configuration files must be isolated copies, excluding .lock files.
+        const QString sessionOptions = FS::PathCombine(sessionGame, "options.txt");
+        QVERIFY(QFileInfo::exists(sessionOptions));
+        QVERIFY(!FS::isJunction(sessionOptions));
+        QVERIFY(QFileInfo::exists(FS::PathCombine(sessionGame, "servers.dat")));
+        QVERIFY(QFileInfo::exists(FS::PathCombine(sessionGame, "config", "mod.toml")));
+        QVERIFY(!QFileInfo::exists(FS::PathCombine(sessionGame, "config", "runtime.lock")));
+
+        FS::write(sessionOptions, QByteArray("fov:95\n"));
+        QCOMPARE(FS::read(masterOptions), QByteArray("fov:70\n"));
+
+        // Completing the session triggers PrepareSessionOverlay::finalize() and removes temporary directories.
+        pauseStep->complete();
+
+        QVERIFY(!taskPtr->isSessionActive());
+        QVERIFY(!inst.isRunning());
+        QCOMPARE(inst.runningSessionCount(), 0);
+        QVERIFY(!QFileInfo::exists(sessionGame));
+        QVERIFY(!QFileInfo::exists(sessionNatives));
+
+        // Master files must remain intact after overlay cleanup.
+        QCOMPARE(FS::read(masterMod), QByteArray("shared-mod-bytes"));
+        QCOMPARE(FS::read(masterSave), QByteArray("world-bytes"));
+        QCOMPARE(FS::read(masterOptions), QByteArray("fov:70\n"));
+        QCOMPARE(FS::read(masterConfig), QByteArray("enabled=true\n"));
+    }
+};
+
+QTEST_GUILESS_MAIN(MultiSessionTest)
+
+#include "MultiSession_test.moc"

@@ -709,6 +709,47 @@ class FileSystemTest : public QObject {
         QCOMPARE(FS::pathTruncate("C:\\bar\\foo.txt", 1), QDir::toNativeSeparators("C:\\bar"));
 #endif
     }
+
+    void test_junction_and_overlay_cleanup()
+    {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+
+        const QString masterDir = FS::PathCombine(tempDir.path(), "master");
+        const QString masterMods = FS::PathCombine(masterDir, "mods");
+        const QString masterSaves = FS::PathCombine(masterDir, "saves");
+        QVERIFY(FS::ensureFolderPathExists(masterMods));
+        QVERIFY(FS::ensureFolderPathExists(masterSaves));
+
+        const QString modFile = FS::PathCombine(masterMods, "example-mod.jar");
+        const QString saveFile = FS::PathCombine(masterSaves, "level.dat");
+        FS::write(modFile, QByteArray("mod-data"));
+        FS::write(saveFile, QByteArray("world-data"));
+
+        const QString sessionDir = FS::PathCombine(tempDir.path(), "session_1");
+        const QString sessionMods = FS::PathCombine(sessionDir, "mods");
+        const QString sessionSaves = FS::PathCombine(sessionDir, "saves");
+        const QString sessionLogs = FS::PathCombine(sessionDir, "logs");
+        QVERIFY(FS::ensureFolderPathExists(sessionLogs));
+        FS::write(FS::PathCombine(sessionLogs, "latest.log"), QByteArray("session log"));
+
+        QString err;
+        QVERIFY2(FS::createJunction(masterMods, sessionMods, &err), qPrintable(err));
+        QVERIFY2(FS::createJunction(masterSaves, sessionSaves, &err), qPrintable(err));
+        QVERIFY(FS::isJunction(sessionMods));
+        QVERIFY(FS::isJunction(sessionSaves));
+        QVERIFY(!FS::isJunction(sessionLogs));
+        QVERIFY(QFileInfo::exists(FS::PathCombine(sessionMods, "example-mod.jar")));
+
+        QVERIFY(FS::removeSessionOverlay(sessionDir));
+        QVERIFY(!QFileInfo::exists(sessionDir));
+
+        // Master files behind junctions must remain completely intact.
+        QVERIFY(QFileInfo::exists(modFile));
+        QVERIFY(QFileInfo::exists(saveFile));
+        QCOMPARE(FS::read(modFile), QByteArray("mod-data"));
+        QCOMPARE(FS::read(saveFile), QByteArray("world-data"));
+    }
 };
 
 QTEST_GUILESS_MAIN(FileSystemTest)

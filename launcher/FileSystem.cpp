@@ -1713,4 +1713,217 @@ bool removeFiles(QStringList listFile)
     }
     return ret;
 }
+
+bool isJunction(const QString& path)
+{
+    if (path.isEmpty()) {
+        return false;
+    }
+#ifdef Q_OS_WIN
+    const std::wstring nativeW = QDir::toNativeSeparators(path).toStdWString();
+    const DWORD attrs = GetFileAttributesW(nativeW.c_str());
+    return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 && (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+#else
+    QFileInfo info(path);
+    return info.isSymLink() && info.isDir();
+#endif
+}
+
+bool createJunction(const QString& targetDir, const QString& linkDir, QString* errorOut)
+{
+    const QFileInfo targetInfo(targetDir);
+    if (!targetInfo.exists() || !targetInfo.isDir()) {
+        if (errorOut) {
+            *errorOut = QString("Target directory does not exist: %1").arg(targetDir);
+        }
+        return false;
+    }
+
+    const QString absTarget = QDir::toNativeSeparators(QDir(targetDir).absolutePath());
+    const QString absLink = QDir::toNativeSeparators(QDir(linkDir).absolutePath());
+
+    if (!ensureFilePathExists(absLink)) {
+        if (errorOut) {
+            *errorOut = QString("Could not create parent folder for junction: %1").arg(absLink);
+        }
+        return false;
+    }
+
+#ifdef Q_OS_WIN
+    const std::wstring linkW = absLink.toStdWString();
+    if (!CreateDirectoryW(linkW.c_str(), nullptr)) {
+        const DWORD err = GetLastError();
+        if (errorOut) {
+            *errorOut = QString("CreateDirectoryW failed (%1) for %2").arg(err).arg(absLink);
+        }
+        return false;
+    }
+
+    HANDLE dirHandle = CreateFileW(linkW.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                   OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (dirHandle == INVALID_HANDLE_VALUE) {
+        const DWORD err = GetLastError();
+        RemoveDirectoryW(linkW.c_str());
+        if (errorOut) {
+            *errorOut = QString("CreateFileW failed (%1) for %2").arg(err).arg(absLink);
+        }
+        return false;
+    }
+
+    const std::wstring subW = L"\\??\\" + absTarget.toStdWString();
+    const std::wstring printW = absTarget.toStdWString();
+    const size_t subBytes = subW.size() * sizeof(WCHAR);
+    const size_t printBytes = printW.size() * sizeof(WCHAR);
+    const size_t pathBufferBytes = subBytes + sizeof(WCHAR) + printBytes + sizeof(WCHAR);
+    const size_t reparseDataLength = sizeof(USHORT) * 4 + pathBufferBytes;
+    const size_t totalBytes = sizeof(ULONG) + sizeof(USHORT) * 2 + reparseDataLength;
+
+    if (totalBytes > MAXIMUM_REPARSE_DATA_BUFFER_SIZE) {
+        CloseHandle(dirHandle);
+        RemoveDirectoryW(linkW.c_str());
+        if (errorOut) {
+            *errorOut = QString("Junction target path is too long: %1").arg(absTarget);
+        }
+        return false;
+    }
+
+#pragma pack(push, 1)
+    struct MountPointReparseHeader {
+        ULONG ReparseTag;
+        USHORT ReparseDataLength;
+        USHORT Reserved;
+        USHORT SubstituteNameOffset;
+        USHORT SubstituteNameLength;
+        USHORT PrintNameOffset;
+        USHORT PrintNameLength;
+    };
+#pragma pack(pop)
+    static_assert(sizeof(MountPointReparseHeader) == 16);
+
+    std::vector<BYTE> buffer(totalBytes, 0);
+    auto* header = reinterpret_cast<MountPointReparseHeader*>(buffer.data());
+    header->ReparseTag = IO_REPARSE_TAG_MOUNT_POINT;
+    header->ReparseDataLength = static_cast<USHORT>(reparseDataLength);
+    header->Reserved = 0;
+    header->SubstituteNameOffset = 0;
+    header->SubstituteNameLength = static_cast<USHORT>(subBytes);
+    header->PrintNameOffset = static_cast<USHORT>(subBytes + sizeof(WCHAR));
+    header->PrintNameLength = static_cast<USHORT>(printBytes);
+
+    BYTE* pathDst = buffer.data() + sizeof(MountPointReparseHeader);
+    std::memcpy(pathDst, subW.c_str(), subBytes + sizeof(WCHAR));
+    std::memcpy(pathDst + subBytes + sizeof(WCHAR), printW.c_str(), printBytes + sizeof(WCHAR));
+
+    DWORD bytesReturned = 0;
+    const BOOL ok = DeviceIoControl(dirHandle, FSCTL_SET_REPARSE_POINT, buffer.data(), static_cast<DWORD>(totalBytes), nullptr, 0,
+                                    &bytesReturned, nullptr);
+    const DWORD ioErr = ok ? 0 : GetLastError();
+    CloseHandle(dirHandle);
+
+    if (!ok) {
+        RemoveDirectoryW(linkW.c_str());
+        if (errorOut) {
+            *errorOut = QString("DeviceIoControl(FSCTL_SET_REPARSE_POINT) failed (%1) for %2 -> %3").arg(ioErr).arg(absLink, absTarget);
+        }
+        return false;
+    }
+    return true;
+#else
+    std::error_code ec;
+    fs::create_directory_symlink(StringUtils::toStdString(absTarget), StringUtils::toStdString(absLink), ec);
+    if (ec) {
+        if (errorOut) {
+            *errorOut = QString::fromStdString(ec.message());
+        }
+        return false;
+    }
+    return true;
+#endif
+}
+
+bool removeJunction(const QString& linkDir)
+{
+    if (linkDir.isEmpty()) {
+        return false;
+    }
+#ifdef Q_OS_WIN
+    const std::wstring nativeW = QDir::toNativeSeparators(linkDir).toStdWString();
+    const DWORD attrs = GetFileAttributesW(nativeW.c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+        return true;
+    }
+    if ((attrs & FILE_ATTRIBUTE_REPARSE_POINT) == 0) {
+        return false;
+    }
+    if ((attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        return RemoveDirectoryW(nativeW.c_str()) != 0;
+    }
+    return DeleteFileW(nativeW.c_str()) != 0;
+#else
+    QFileInfo info(linkDir);
+    if (!info.exists() && !info.isSymLink()) {
+        return true;
+    }
+    if (!info.isSymLink()) {
+        return false;
+    }
+    return QFile::remove(linkDir);
+#endif
+}
+
+bool removeSessionOverlay(const QString& sessionRoot)
+{
+    if (sessionRoot.isEmpty()) {
+        return false;
+    }
+
+#ifdef Q_OS_WIN
+    const std::wstring rootW = QDir::toNativeSeparators(sessionRoot).toStdWString();
+    const DWORD rootAttrs = GetFileAttributesW(rootW.c_str());
+    if (rootAttrs == INVALID_FILE_ATTRIBUTES) {
+        return true;
+    }
+    // Never descend into a junction or reparse point.
+    if ((rootAttrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        return removeJunction(sessionRoot);
+    }
+    if ((rootAttrs & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+        if ((rootAttrs & FILE_ATTRIBUTE_READONLY) != 0) {
+            SetFileAttributesW(rootW.c_str(), rootAttrs & ~FILE_ATTRIBUTE_READONLY);
+        }
+        return DeleteFileW(rootW.c_str()) != 0;
+    }
+#else
+    QFileInfo rootInfo(sessionRoot);
+    if (!rootInfo.exists() && !rootInfo.isSymLink()) {
+        return true;
+    }
+    if (rootInfo.isSymLink()) {
+        return QFile::remove(sessionRoot);
+    }
+    if (!rootInfo.isDir()) {
+        return QFile::remove(sessionRoot);
+    }
+#endif
+
+    bool allRemoved = true;
+    QDir dir(sessionRoot);
+    const QFileInfoList entries = dir.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
+    for (const QFileInfo& entry : entries) {
+        if (!removeSessionOverlay(entry.absoluteFilePath())) {
+            allRemoved = false;
+        }
+    }
+
+#ifdef Q_OS_WIN
+    if (!RemoveDirectoryW(rootW.c_str())) {
+        allRemoved = false;
+    }
+#else
+    if (!dir.rmdir(sessionRoot)) {
+        allRemoved = false;
+    }
+#endif
+    return allRemoved;
+}
 }  // namespace FS

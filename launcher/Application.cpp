@@ -83,6 +83,7 @@
 
 #include "ApplicationMessage.h"
 
+#include <algorithm>
 #include <iostream>
 #include <mutex>
 
@@ -99,6 +100,7 @@
 #include <QStringList>
 #include <QStringLiteral>
 #include <QStyleFactory>
+#include <QTimer>
 #include <QTranslator>
 #include <QWindow>
 
@@ -1380,10 +1382,22 @@ void Application::performMainStartupAction()
         qDebug() << "<> Updater started.";
     }
 
-    {  // delete instances tmp dirctory
+    {  // delete instances tmp dirctory and orphaned session overlays
         auto instDir = m_settings->get("InstanceDir").toString();
         const QString tempRoot = FS::PathCombine(instDir, ".tmp");
         FS::deletePath(tempRoot);
+
+        if (m_instances) {
+            for (int i = 0; i < m_instances->count(); ++i) {
+                auto inst = m_instances->at(i);
+                if (inst && !inst->isRunning()) {
+                    const QString sessionsDir = FS::PathCombine(inst->instanceRoot(), ".sessions");
+                    if (QFileInfo::exists(sessionsDir)) {
+                        FS::removeSessionOverlay(sessionsDir);
+                    }
+                }
+            }
+        }
     }
 
     if (!m_urlsToImport.isEmpty()) {
@@ -1513,19 +1527,25 @@ bool Application::launch(BaseInstance* instance,
                          MinecraftAccountPtr accountToUse,
                          const QString& offlineName)
 {
+    if (!instance) {
+        return false;
+    }
     if (m_updateRunning) {
         qDebug() << "Cannot launch instances while an update is running. Please try again when updates are completed.";
     } else if (instance->canLaunch()) {
-        QMutexLocker locker(&m_instanceExtrasMutex);
-        auto& extras = m_instanceExtras[instance->id()];
-        auto window = extras.window;
+        InstanceWindow* window = nullptr;
+        {
+            QMutexLocker locker(&m_instanceExtrasMutex);
+            window = m_instanceExtras[instance->id()].window;
+        }
         if (window) {
             if (!window->saveAll()) {
                 return false;
             }
         }
-        auto& controller = extras.controller;
-        controller.reset(new LaunchController());
+
+        auto controller = std::make_unique<LaunchController>();
+        LaunchController* rawController = controller.get();
         controller->setInstance(instance);
         controller->setLaunchMode(mode);
         controller->setProfiler(profilers().value(instance->settings()->get("Profiler").toString(), nullptr).get());
@@ -1537,9 +1557,15 @@ bool Application::launch(BaseInstance* instance,
         } else if (m_mainWindow) {
             controller->setParentWidget(m_mainWindow);
         }
-        connect(controller.get(), &LaunchController::finished, this, &Application::controllerFinished);
+
+        {
+            QMutexLocker locker(&m_instanceExtrasMutex);
+            m_instanceExtras[instance->id()].controllers.push_back(std::move(controller));
+        }
+
+        connect(rawController, &LaunchController::finished, this, &Application::controllerFinished);
         addRunningInstance();
-        QMetaObject::invokeMethod(controller.get(), &Task::start, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(rawController, &Task::start, Qt::QueuedConnection);
         return true;
     } else if (instance->isRunning()) {
         showInstanceWindow(instance, "console");
@@ -1551,21 +1577,121 @@ bool Application::launch(BaseInstance* instance,
     return false;
 }
 
-bool Application::kill(BaseInstance* instance)
+bool Application::launchMultiple(BaseInstance* instance,
+                                 const QList<MinecraftAccountPtr>& accounts,
+                                 int copiesPerAccount,
+                                 LaunchMode mode,
+                                 int staggerDelayMs,
+                                 MinecraftTarget::Ptr targetToJoin,
+                                 const QString& offlineName)
 {
-    if (!instance->isRunning()) {
-        qWarning() << "Attempted to kill instance" << instance->id() << ", which isn't running.";
+    if (!instance || !instance->canLaunch() || m_updateRunning || copiesPerAccount <= 0) {
         return false;
     }
-    QMutexLocker locker(&m_instanceExtrasMutex);
-    auto& extras = m_instanceExtras[instance->id()];
-    // NOTE: copy of the shared pointer keeps it alive
-    auto& controller = extras.controller;
-    locker.unlock();
-    if (controller) {
-        return controller->abort();
+
+    QList<MinecraftAccountPtr> launchQueue;
+    if (accounts.isEmpty()) {
+        for (int c = 0; c < copiesPerAccount; ++c) {
+            launchQueue.append(nullptr);
+        }
+    } else {
+        for (const auto& account : accounts) {
+            for (int c = 0; c < copiesPerAccount; ++c) {
+                launchQueue.append(account);
+            }
+        }
     }
-    return true;
+
+    if (launchQueue.isEmpty()) {
+        return false;
+    }
+
+    const QString instId = instance->id();
+    bool firstStarted = true;
+    for (int i = 0; i < launchQueue.size(); ++i) {
+        const auto acc = launchQueue.at(i);
+        if (i == 0 || staggerDelayMs <= 0) {
+            firstStarted &= launch(instance, mode, targetToJoin, acc, offlineName);
+        } else {
+            QTimer::singleShot(i * staggerDelayMs, this, [this, instId, mode, targetToJoin, acc, offlineName] {
+                if (auto* targetInst = instances() ? instances()->getInstanceById(instId) : nullptr) {
+                    launch(targetInst, mode, targetToJoin, acc, offlineName);
+                }
+            });
+        }
+    }
+    return firstStarted;
+}
+
+bool Application::kill(BaseInstance* instance)
+{
+    if (!instance || !instance->isRunning()) {
+        qWarning() << "Attempted to kill instance" << (instance ? instance->id() : QString()) << ", which isn't running.";
+        return false;
+    }
+
+    QList<LaunchController*> toAbort;
+    InstanceWindow* window = nullptr;
+    {
+        QMutexLocker locker(&m_instanceExtrasMutex);
+        auto& extras = m_instanceExtras[instance->id()];
+        window = extras.window;
+        for (const auto& ctrl : extras.controllers) {
+            if (ctrl) {
+                toAbort.append(ctrl.get());
+            }
+        }
+    }
+
+    if (toAbort.isEmpty()) {
+        return true;
+    }
+
+    if (toAbort.size() > 1) {
+        QWidget* parentWidget = window ? static_cast<QWidget*>(window) : static_cast<QWidget*>(m_mainWindow);
+        auto response = CustomMessageBox::selectable(
+                            parentWidget, tr("Kill All Sessions?"),
+                            tr("This will terminate all %1 running session(s) of \"%2\" and may cause unsaved progress to be lost.")
+                                .arg(toAbort.size())
+                                .arg(instance->name()),
+                            QMessageBox::Question, QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes)
+                            ->exec();
+        if (response != QMessageBox::Yes) {
+            return false;
+        }
+        bool allSucceeded = true;
+        for (auto* ctrl : toAbort) {
+            allSucceeded &= ctrl->abort(true);
+        }
+        return allSucceeded;
+    }
+
+    return toAbort.front()->abort(false);
+}
+
+bool Application::killSession(BaseInstance* instance, LaunchTask* task)
+{
+    if (!instance || !task) {
+        return false;
+    }
+    LaunchController* targetController = nullptr;
+    {
+        QMutexLocker locker(&m_instanceExtrasMutex);
+        auto it = m_instanceExtras.find(instance->id());
+        if (it == m_instanceExtras.end()) {
+            return false;
+        }
+        for (const auto& ctrl : it->second.controllers) {
+            if (ctrl && ctrl->launchTask() == task) {
+                targetController = ctrl.get();
+                break;
+            }
+        }
+    }
+    if (!targetController) {
+        return false;
+    }
+    return targetController->abort(false);
 }
 
 void Application::closeCurrentWindow()
@@ -1620,13 +1746,19 @@ void Application::controllerFinished()
     auto& extras = m_instanceExtras.at(id);
 
     const bool wasSuccessful = controller->wasSuccessful();
-    // on success, do...
-    if (wasSuccessful && controller->instance()->settings()->get("AutoCloseConsole").toBool()) {
+    auto it = std::find_if(extras.controllers.begin(), extras.controllers.end(),
+                           [controller](const std::unique_ptr<LaunchController>& item) { return item.get() == controller; });
+    if (it != extras.controllers.end()) {
+        extras.controllers.erase(it);
+    }
+    const bool noMoreControllers = extras.controllers.empty();
+
+    // on success, close console only when all sessions of this instance have exited
+    if (noMoreControllers && wasSuccessful && controller->instance()->settings()->get("AutoCloseConsole").toBool()) {
         if (extras.window) {
             QMetaObject::invokeMethod(extras.window, &QWidget::close, Qt::QueuedConnection);
         }
     }
-    extras.controller.reset();
     subRunningInstance();
 
     // quit when there are no more windows.
@@ -1721,8 +1853,10 @@ InstanceWindow* Application::showInstanceWindow(BaseInstance* instance, QString 
     if (!page.isEmpty()) {
         window->selectPage(page);
     }
-    if (extras.controller) {
-        extras.controller->setParentWidget(window);
+    for (const auto& ctrl : extras.controllers) {
+        if (ctrl) {
+            ctrl->setParentWidget(window);
+        }
     }
     return window;
 }
@@ -1735,8 +1869,10 @@ void Application::on_windowClose()
         QMutexLocker locker(&m_instanceExtrasMutex);
         auto& extras = m_instanceExtras[instWindow->instanceId()];
         extras.window = nullptr;
-        if (extras.controller) {
-            extras.controller->setParentWidget(m_mainWindow);
+        for (const auto& ctrl : extras.controllers) {
+            if (ctrl) {
+                ctrl->setParentWidget(m_mainWindow);
+            }
         }
     }
     auto mainWindow = qobject_cast<MainWindow*>(sender());

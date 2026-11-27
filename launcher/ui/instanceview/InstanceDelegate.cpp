@@ -154,6 +154,24 @@ void drawBadges(QPainter* painter, const QStyleOptionViewItem& option, BaseInsta
             QRect badgeRect(option.rect.width() - x * itemSide + qMax(x - 1, 0) * spacing - itemSide,
                             y * itemSide + qMax(y - 1, 0) * spacing, itemSide, itemSide);
             icon.paint(painter, badgeRect, Qt::AlignCenter, mode, state);
+            if (x == 0 && y == 0 && instance->isRunning()) {
+                const int activeSessions = instance->runningSessionCount();
+                if (activeSessions > 1) {
+                    painter->save();
+                    QFont countFont = painter->font();
+                    countFont.setBold(true);
+                    countFont.setPixelSize(10);
+                    painter->setFont(countFont);
+                    const QString countText = QString::number(activeSessions);
+                    const QRect pillRect(badgeRect.right() - 13, badgeRect.bottom() - 11, 14, 12);
+                    painter->setRenderHint(QPainter::Antialiasing, true);
+                    painter->setBrush(QColor(25, 118, 210));
+                    painter->setPen(QPen(Qt::white, 1));
+                    painter->drawRoundedRect(pillRect, 4, 4);
+                    painter->drawText(pillRect, Qt::AlignCenter, countText);
+                    painter->restore();
+                }
+            }
         }
     }
     painter->translate(-option.rect.topLeft());

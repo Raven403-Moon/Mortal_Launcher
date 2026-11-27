@@ -70,7 +70,10 @@ class LaunchController : public Task {
 
     QString id() const { return m_instance->id(); }
 
-    bool abort() override;
+    LaunchTask* launchTask() const { return m_launcher; }
+
+    bool abort() override { return abort(false); }
+    bool abort(bool skipConfirmation);
 
    private:
     void login();

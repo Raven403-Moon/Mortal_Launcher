@@ -43,6 +43,8 @@ tags
 
 branding/
 secrets/
+.env
+.env.*
 run/
 
 .cache/

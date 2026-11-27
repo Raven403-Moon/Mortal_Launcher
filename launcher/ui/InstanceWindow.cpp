@@ -39,9 +39,13 @@
 
 #include <QCloseEvent>
 #include <QHBoxLayout>
+#include <QMenu>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollBar>
+
+#include "launch/LaunchTask.h"
 
 #include "ui/widgets/PageContainer.h"
 
@@ -54,12 +58,11 @@ InstanceWindow::InstanceWindow(BaseInstance* instance, QWidget* parent) : QMainW
     setAttribute(Qt::WA_DeleteOnClose);
 
     auto icon = APPLICATION->icons()->getIcon(m_instance->iconKey());
-    QString windowTitle = tr("Console window for ") + m_instance->name();
 
     // Set window properties
     {
         setWindowIcon(icon);
-        setWindowTitle(windowTitle);
+        updateWindowTitleText();
     }
 
     // Add page container
@@ -98,7 +101,7 @@ InstanceWindow::InstanceWindow(BaseInstance* instance, QWidget* parent) : QMainW
         m_killButton->setToolTip(tr("Kill the running instance"));
         m_killButton->setShortcut(QKeySequence(tr("Ctrl+K")));
         horizontalLayout->addWidget(m_killButton);
-        connect(m_killButton, &QPushButton::clicked, this, [this] { APPLICATION->kill(m_instance); });
+        connect(m_killButton, &QPushButton::clicked, this, &InstanceWindow::handleKillClicked);
 
         updateButtons();
 
@@ -127,6 +130,7 @@ InstanceWindow::InstanceWindow(BaseInstance* instance, QWidget* parent) : QMainW
         instanceLaunchTaskChanged(launchTask);
         connect(m_instance, &BaseInstance::launchTaskChanged, this, &InstanceWindow::instanceLaunchTaskChanged);
         connect(m_instance, &BaseInstance::runningStatusChanged, this, &InstanceWindow::runningStateChanged);
+        connect(m_instance, &BaseInstance::runningSessionCountChanged, this, &InstanceWindow::onRunningSessionCountChanged);
     }
 
     // set up instance destruction detection
@@ -150,6 +154,50 @@ void InstanceWindow::on_instanceStatusChanged(BaseInstance::Status, BaseInstance
     }
 }
 
+void InstanceWindow::updateWindowTitleText()
+{
+    const int activeCount = m_instance->runningSessionCount();
+    if (activeCount > 1) {
+        setWindowTitle(tr("Console window for %1 (%2 running)").arg(m_instance->name()).arg(activeCount));
+    } else {
+        setWindowTitle(tr("Console window for ") + m_instance->name());
+    }
+}
+
+void InstanceWindow::handleKillClicked()
+{
+    const QList<LaunchTask*> activeTasks = m_instance->activeLaunchTasks();
+    if (activeTasks.size() <= 1) {
+        APPLICATION->kill(m_instance);
+        return;
+    }
+
+    QMenu killMenu(this);
+    for (LaunchTask* task : activeTasks) {
+        if (!task) {
+            continue;
+        }
+        QString label = tr("Kill %1").arg(task->sessionLabel());
+        if (task->pid() > 0) {
+            label += QString(" (PID %1)").arg(task->pid());
+        }
+        QAction* sessionAction = killMenu.addAction(label);
+        QPointer<LaunchTask> safeTask(task);
+        connect(sessionAction, &QAction::triggered, this, [this, safeTask] {
+            if (safeTask) {
+                APPLICATION->killSession(m_instance, safeTask.data());
+            }
+        });
+    }
+    killMenu.addSeparator();
+    QAction* killAllAction = killMenu.addAction(tr("Kill All (%1)").arg(activeTasks.size()));
+    connect(killAllAction, &QAction::triggered, this, [this] {
+        APPLICATION->kill(m_instance);
+    });
+
+    killMenu.exec(m_killButton->mapToGlobal(QPoint(0, 0)));
+}
+
 void InstanceWindow::updateButtons()
 {
     m_launchButton->setEnabled(m_instance->canLaunch());
@@ -169,12 +217,20 @@ void InstanceWindow::instanceLaunchTaskChanged(LaunchTask* proc)
     m_proc = proc;
 }
 
+void InstanceWindow::onRunningSessionCountChanged(int)
+{
+    updateWindowTitleText();
+    updateButtons();
+    m_container->refreshContainer();
+}
+
 void InstanceWindow::runningStateChanged(bool running)
 {
+    updateWindowTitleText();
     updateButtons();
     m_container->refreshContainer();
     if (running) {
-        selectPage("log");
+        selectPage("console");
     }
 }
 

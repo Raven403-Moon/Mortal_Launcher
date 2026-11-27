@@ -575,4 +575,24 @@ QString getPathNameInLocal8bit(const QString& file);
 
 QString getUniqueResourceName(const QString& filePath);
 
+/**
+ * Checks whether the given path is a directory junction or symbolic link.
+ */
+bool isJunction(const QString& path);
+
+/**
+ * Creates a directory junction (Windows NTFS) or directory symlink pointing linkDir -> targetDir.
+ */
+bool createJunction(const QString& targetDir, const QString& linkDir, QString* errorOut = nullptr);
+
+/**
+ * Removes a directory junction/symlink without modifying or descending into the target directory.
+ */
+bool removeJunction(const QString& linkDir);
+
+/**
+ * Safely deletes a session overlay directory, unlinking junctions before removing real subdirectories/files.
+ */
+bool removeSessionOverlay(const QString& sessionRoot);
+
 }  // namespace FS

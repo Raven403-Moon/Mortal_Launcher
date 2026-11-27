@@ -40,7 +40,7 @@ PostLaunchCommand::PostLaunchCommand(LaunchTask* parent) : LaunchStep(parent)
 {
     auto instance = m_parent->instance();
     m_command = instance->getPostExitCommand();
-    m_process.setProcessEnvironment(instance->createEnvironment());
+    m_process.setProcessEnvironment(m_parent->effectiveEnvironment());
     connect(&m_process, &LoggedProcess::log, this, &PostLaunchCommand::logLines);
     connect(&m_process, &LoggedProcess::stateChanged, this, &PostLaunchCommand::on_state);
 }

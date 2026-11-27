@@ -37,6 +37,8 @@
 
 #pragma once
 #include <cassert>
+#include <memory>
+#include <vector>
 
 #include <QDataStream>
 #include <QDateTime>
@@ -121,6 +123,8 @@ class BaseInstance : public QObject {
     void setMinecraftRunning(bool running);
     void setRunning(bool running);
     bool isRunning() const;
+    int runningSessionCount() const;
+    bool hasPrimarySessionActive() const;
     int64_t totalTimePlayed() const;
     int64_t lastTimePlayed() const;
     void resetTimePlayed();
@@ -207,6 +211,12 @@ class BaseInstance : public QObject {
 
     /// returns the current launch task (if any)
     LaunchTask* getLaunchTask();
+    QList<LaunchTask*> launchTasks() const;
+    QList<LaunchTask*> activeLaunchTasks() const;
+    void addLaunchTask(std::unique_ptr<LaunchTask> task);
+    void onLaunchSessionFinished(LaunchTask* task);
+    bool removeFinishedLaunchTask(LaunchTask* task);
+    int allocateSessionIndex();
 
     /*!
      * Create envrironment variables for running the instance
@@ -297,8 +307,11 @@ class BaseInstance : public QObject {
     void propertiesChanged(BaseInstance* inst);
 
     void launchTaskChanged(LaunchTask*);
+    void launchTaskAdded(LaunchTask*);
+    void launchTaskRemoved(LaunchTask*);
 
     void runningStatusChanged(bool running);
+    void runningSessionCountChanged(int count);
 
     void profilerChanged();
 
@@ -312,7 +325,9 @@ class BaseInstance : public QObject {
     std::unique_ptr<SettingsObject> m_settings;
     // InstanceFlags m_flags;
     bool m_isRunning = false;
-    std::unique_ptr<LaunchTask> m_launchProcess;
+    int m_runningMinecraftCount = 0;
+    int m_nextSessionSeq = 0;
+    std::vector<std::unique_ptr<LaunchTask>> m_launchTasks;
     QDateTime m_timeStarted;
     RuntimeContext m_runtimeContext;
 

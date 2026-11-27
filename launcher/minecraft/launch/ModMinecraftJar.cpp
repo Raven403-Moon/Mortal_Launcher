@@ -49,12 +49,13 @@ void ModMinecraftJar::executeTask()
         return;
     }
     // nuke obsolete stripped jar(s) if needed
-    if (!FS::ensureFolderPathExists(m_inst->binRoot())) {
+    const QString binDir = m_parent->effectiveBinRoot();
+    if (!FS::ensureFolderPathExists(binDir)) {
         emitFailed(tr("Couldn't create the bin folder for Minecraft.jar"));
         return;
     }
 
-    auto finalJarPath = QDir(m_inst->binRoot()).absoluteFilePath("minecraft.jar");
+    auto finalJarPath = QDir(binDir).absoluteFilePath("minecraft.jar");
     if (!removeJar()) {
         emitFailed(tr("Couldn't remove stale jar file: %1").arg(finalJarPath));
         return;
@@ -84,8 +85,7 @@ void ModMinecraftJar::finalize()
 
 bool ModMinecraftJar::removeJar()
 {
-    auto m_inst = m_parent->instance();
-    auto finalJarPath = QDir(m_inst->binRoot()).absoluteFilePath("minecraft.jar");
+    auto finalJarPath = QDir(m_parent->effectiveBinRoot()).absoluteFilePath("minecraft.jar");
     QFile finalJar(finalJarPath);
     if (finalJar.exists()) {
         if (!finalJar.remove()) {

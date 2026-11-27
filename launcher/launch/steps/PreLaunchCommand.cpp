@@ -40,7 +40,7 @@ PreLaunchCommand::PreLaunchCommand(LaunchTask* parent) : LaunchStep(parent)
 {
     auto instance = m_parent->instance();
     m_command = instance->getPreLaunchCommand();
-    m_process.setProcessEnvironment(instance->createEnvironment());
+    m_process.setProcessEnvironment(m_parent->effectiveEnvironment());
     connect(&m_process, &LoggedProcess::log, this, &PreLaunchCommand::logLines);
     connect(&m_process, &LoggedProcess::stateChanged, this, &PreLaunchCommand::on_state);
 }

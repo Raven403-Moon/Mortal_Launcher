@@ -41,8 +41,10 @@
 #include "Application.h"
 
 #include <QIdentityProxyModel>
+#include <QPushButton>
 #include <QScrollBar>
 #include <QShortcut>
+#include <QTabBar>
 
 #include "launch/LaunchTask.h"
 #include "settings/Setting.h"
@@ -147,12 +149,40 @@ LogPage::LogPage(BaseInstance* instance, QWidget* parent) : QWidget(parent), ui(
 
     ui->text->setModel(m_proxy);
 
-    // set up instance and launch process recognition
+    // set up session tabs and per-session kill button
     {
-        auto launchTask = m_instance->getLaunchTask();
-        if (launchTask) {
-            setInstanceLaunchTaskChanged(launchTask, true);
+        m_sessionTabs = new QTabBar(ui->sessionBar);
+        m_sessionTabs->setExpanding(false);
+        m_sessionTabs->setDrawBase(false);
+        m_sessionTabs->setTabsClosable(true);
+
+        m_killSessionBtn = new QPushButton(tr("Kill Session"), ui->sessionBar);
+        m_killSessionBtn->setEnabled(false);
+
+        ui->sessionBarLayout->addWidget(m_sessionTabs, 1);
+        ui->sessionBarLayout->addWidget(m_killSessionBtn, 0);
+
+        connect(m_sessionTabs, &QTabBar::currentChanged, this, &LogPage::onSessionTabChanged);
+        connect(m_sessionTabs, &QTabBar::tabCloseRequested, this, &LogPage::onSessionTabCloseRequested);
+        connect(m_killSessionBtn, &QPushButton::clicked, this, &LogPage::onKillSessionClicked);
+
+        const auto tasks = m_instance->launchTasks();
+        for (LaunchTask* task : tasks) {
+            addSessionTab(task, false);
         }
+
+        auto* activeOrLatest = m_instance->getLaunchTask();
+        if (activeOrLatest) {
+            const int idx = findSessionTabIndex(activeOrLatest);
+            if (idx >= 0) {
+                m_sessionTabs->setCurrentIndex(idx);
+            }
+            setInstanceLaunchTaskChanged(activeOrLatest, true);
+        }
+        updateSessionBarVisibility();
+
+        connect(m_instance, &BaseInstance::launchTaskAdded, this, &LogPage::onLaunchTaskAdded);
+        connect(m_instance, &BaseInstance::launchTaskRemoved, this, &LogPage::onLaunchTaskRemoved);
         connect(m_instance, &BaseInstance::launchTaskChanged, this, &LogPage::onInstanceLaunchTaskChanged);
     }
 
@@ -218,11 +248,146 @@ void LogPage::setInstanceLaunchTaskChanged(LaunchTask* proc, bool initial)
         m_proxy->setSourceModel(nullptr);
         m_model.reset();
     }
+    if (m_killSessionBtn) {
+        m_killSessionBtn->setEnabled(m_process && m_process->isSessionActive());
+    }
 }
 
 void LogPage::onInstanceLaunchTaskChanged(LaunchTask* proc)
 {
-    setInstanceLaunchTaskChanged(proc, false);
+    if (!proc) {
+        setInstanceLaunchTaskChanged(nullptr, false);
+        return;
+    }
+    const int idx = findSessionTabIndex(proc);
+    if (idx >= 0 && m_sessionTabs->currentIndex() != idx) {
+        m_sessionTabs->setCurrentIndex(idx);
+    } else {
+        setInstanceLaunchTaskChanged(proc, false);
+    }
+}
+
+void LogPage::onLaunchTaskAdded(LaunchTask* proc)
+{
+    addSessionTab(proc, true);
+    updateSessionBarVisibility();
+}
+
+void LogPage::onLaunchTaskRemoved(LaunchTask* proc)
+{
+    const int idx = findSessionTabIndex(proc);
+    if (idx >= 0) {
+        m_sessionTabs->removeTab(idx);
+    }
+    if (m_process == proc) {
+        if (m_sessionTabs->currentIndex() >= 0) {
+            onSessionTabChanged(m_sessionTabs->currentIndex());
+        } else {
+            setInstanceLaunchTaskChanged(nullptr, false);
+        }
+    }
+    updateSessionBarVisibility();
+}
+
+void LogPage::onSessionTabChanged(int index)
+{
+    if (index < 0 || index >= m_sessionTabs->count()) {
+        setInstanceLaunchTaskChanged(nullptr, false);
+        return;
+    }
+    auto* task = static_cast<LaunchTask*>(m_sessionTabs->tabData(index).value<void*>());
+    setInstanceLaunchTaskChanged(task, false);
+}
+
+void LogPage::onSessionTabCloseRequested(int index)
+{
+    if (index < 0 || index >= m_sessionTabs->count()) {
+        return;
+    }
+    auto* task = static_cast<LaunchTask*>(m_sessionTabs->tabData(index).value<void*>());
+    if (task && !task->isSessionActive()) {
+        m_instance->removeFinishedLaunchTask(task);
+    }
+}
+
+void LogPage::onKillSessionClicked()
+{
+    if (m_process && m_process->isSessionActive()) {
+        APPLICATION->killSession(m_instance, m_process);
+    }
+}
+
+void LogPage::addSessionTab(LaunchTask* proc, bool selectTab)
+{
+    if (!proc || findSessionTabIndex(proc) >= 0) {
+        return;
+    }
+    const int idx = m_sessionTabs->addTab(proc->sessionLabel());
+    m_sessionTabs->setTabData(idx, QVariant::fromValue<void*>(proc));
+    updateSessionTab(idx);
+
+    connect(proc, &LaunchTask::sessionStateChanged, this, [this, proc] {
+        const int tabIdx = findSessionTabIndex(proc);
+        if (tabIdx >= 0) {
+            updateSessionTab(tabIdx);
+        }
+        if (m_process == proc && m_killSessionBtn) {
+            m_killSessionBtn->setEnabled(proc->isSessionActive());
+        }
+    });
+
+    if (selectTab) {
+        m_sessionTabs->setCurrentIndex(idx);
+    }
+}
+
+void LogPage::updateSessionTab(int index)
+{
+    if (index < 0 || index >= m_sessionTabs->count()) {
+        return;
+    }
+    auto* task = static_cast<LaunchTask*>(m_sessionTabs->tabData(index).value<void*>());
+    if (!task) {
+        return;
+    }
+    QString stateSuffix;
+    if (task->isSessionActive()) {
+        stateSuffix = tr("Running");
+        if (QWidget* closeBtn = m_sessionTabs->tabButton(index, QTabBar::RightSide)) {
+            closeBtn->hide();
+        }
+    } else if (task->wasSuccessful()) {
+        stateSuffix = tr("Exited");
+        if (QWidget* closeBtn = m_sessionTabs->tabButton(index, QTabBar::RightSide)) {
+            closeBtn->show();
+        }
+    } else {
+        stateSuffix = tr("Stopped");
+        if (QWidget* closeBtn = m_sessionTabs->tabButton(index, QTabBar::RightSide)) {
+            closeBtn->show();
+        }
+    }
+    m_sessionTabs->setTabText(index, QString("%1 [%2]").arg(task->sessionLabel(), stateSuffix));
+}
+
+int LogPage::findSessionTabIndex(LaunchTask* proc) const
+{
+    if (!proc || !m_sessionTabs) {
+        return -1;
+    }
+    for (int i = 0; i < m_sessionTabs->count(); ++i) {
+        if (m_sessionTabs->tabData(i).value<void*>() == proc) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void LogPage::updateSessionBarVisibility()
+{
+    if (ui->sessionBar && m_sessionTabs) {
+        ui->sessionBar->setVisible(m_sessionTabs->count() > 0);
+    }
 }
 
 bool LogPage::apply()
