@@ -78,6 +78,9 @@ void LaunchController::executeTask()
 
 void LaunchController::decideAccount()
 {
+    if (m_wantedLaunchMode == LaunchMode::Demo) {
+        return;
+    }
     if (m_accountToUse) {
         return;
     }
@@ -290,8 +293,11 @@ void LaunchController::login()
 
     if (m_actualLaunchMode == LaunchMode::Demo) {
         if (m_wantedLaunchMode == LaunchMode::Demo || askPlayDemo()) {
-            bool ok = false;
-            auto name = askOfflineName("Player", &ok);
+            QString name = m_offlineName;
+            bool ok = !name.isEmpty();
+            if (!ok) {
+                name = askOfflineName("Player", &ok);
+            }
             if (ok) {
                 m_session = std::make_shared<AuthSession>();
                 m_session->MakeDemo(name, MinecraftAccount::uuidFromUsername(name).toString(QUuid::Id128));
@@ -317,7 +323,7 @@ void LaunchController::login()
             }
         }
 
-        if (m_actualLaunchMode == LaunchMode::Offline && m_accountToUse->accountType() != AccountType::Offline) {
+        if (m_actualLaunchMode == LaunchMode::Offline) {
             bool ok = false;
             QString name = m_offlineName;
             if (name.isEmpty()) {
@@ -329,6 +335,8 @@ void LaunchController::login()
             }
             m_session->MakeOffline(name);
         }
+    } else if (m_actualLaunchMode == LaunchMode::Offline && !m_offlineName.isEmpty()) {
+        m_session->MakeOffline(m_offlineName);
     }
 
     launchInstance();

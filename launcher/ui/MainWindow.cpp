@@ -103,6 +103,7 @@
 #include "ui/dialogs/ExportPackDialog.h"
 #include "ui/dialogs/IconPickerDialog.h"
 #include "ui/dialogs/ImportResourceDialog.h"
+#include "ui/dialogs/MultiLaunchDialog.h"
 #include "ui/dialogs/NewInstanceDialog.h"
 #include "ui/dialogs/NewsDialog.h"
 #include "ui/dialogs/ProgressDialog.h"
@@ -1615,6 +1616,18 @@ void MainWindow::on_actionLaunchInstance_triggered()
     }
 }
 
+void MainWindow::on_actionMultiLaunchInstance_triggered()
+{
+    if (!m_selectedInstance || !m_selectedInstance->canLaunch()) {
+        return;
+    }
+    MultiLaunchDialog dlg(m_selectedInstance, this);
+    if (dlg.exec() == QDialog::Accepted) {
+        APPLICATION->launchMultiple(m_selectedInstance, dlg.selectedAccounts(), dlg.copiesPerAccount(), dlg.selectedLaunchMode(),
+                                    dlg.staggerDelayMs(), nullptr, dlg.offlineName(), dlg.autoNumberOfflineNames());
+    }
+}
+
 void MainWindow::activateInstance(BaseInstance* instance)
 {
     APPLICATION->launch(instance);
@@ -1707,6 +1720,7 @@ void MainWindow::instanceChanged(const QModelIndex& current, [[maybe_unused]] co
         ui->instanceToolBar->setEnabled(true);
         setInstanceActionsEnabled(true);
         ui->actionLaunchInstance->setEnabled(m_selectedInstance->canLaunch());
+        ui->actionMultiLaunchInstance->setEnabled(m_selectedInstance->canLaunch());
 
         ui->actionKillInstance->setEnabled(m_selectedInstance->isRunning());
         ui->actionExportInstance->setEnabled(m_selectedInstance->canExport());
@@ -1809,6 +1823,7 @@ void MainWindow::updateStatusCenter()
 void MainWindow::setInstanceActionsEnabled(bool enabled)
 {
     ui->actionEditInstance->setEnabled(enabled);
+    ui->actionMultiLaunchInstance->setEnabled(enabled);
     ui->actionChangeInstGroup->setEnabled(enabled);
     ui->actionViewSelectedInstFolder->setEnabled(enabled);
     ui->actionExportInstance->setEnabled(enabled);

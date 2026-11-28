@@ -115,6 +115,7 @@
     <bool>false</bool>
    </attribute>
    <addaction name="actionLaunchInstance"/>
+   <addaction name="actionMultiLaunchInstance"/>
    <addaction name="actionKillInstance"/>
    <addaction name="separator"/>
    <addaction name="actionEditInstance"/>
@@ -144,6 +145,7 @@
     <addaction name="actionAddInstance"/>
     <addaction name="separator"/>
     <addaction name="actionLaunchInstance"/>
+    <addaction name="actionMultiLaunchInstance"/>
     <addaction name="actionKillInstance"/>
     <addaction name="separator"/>
     <addaction name="actionEditInstance"/>
@@ -339,6 +341,17 @@
    </property>
    <property name="toolTip">
     <string>Launch the selected instance.</string>
+   </property>
+  </action>
+  <action name="actionMultiLaunchInstance">
+   <property name="icon">
+    <iconset theme="launch"/>
+   </property>
+   <property name="text">
+    <string>Multi-&amp;Launch...</string>
+   </property>
+   <property name="toolTip">
+    <string>Launch multiple accounts or multiple concurrent sessions at once.</string>
    </property>
   </action>
   <action name="actionKillInstance">

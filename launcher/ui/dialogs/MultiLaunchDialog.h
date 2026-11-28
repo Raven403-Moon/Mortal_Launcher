@@ -15,6 +15,7 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QPushButton;
+class QSlider;
 class QSpinBox;
 
 class MultiLaunchDialog : public QDialog {
@@ -29,10 +30,12 @@ class MultiLaunchDialog : public QDialog {
     LaunchMode selectedLaunchMode() const;
     int staggerDelayMs() const;
     QString offlineName() const;
+    bool autoNumberOfflineNames() const;
 
    private slots:
     void selectAllAccounts();
     void clearSelectedAccounts();
+    void updateModeControls();
     void updateSummary();
 
    private:
@@ -40,9 +43,12 @@ class MultiLaunchDialog : public QDialog {
     QListWidget* m_accountList = nullptr;
     QPushButton* m_selectAllBtn = nullptr;
     QPushButton* m_clearBtn = nullptr;
+    QLabel* m_copiesLabel = nullptr;
+    QSlider* m_copiesSlider = nullptr;
     QSpinBox* m_copiesSpin = nullptr;
     QComboBox* m_modeCombo = nullptr;
     QLineEdit* m_offlineNameEdit = nullptr;
+    QCheckBox* m_autoNumberCheck = nullptr;
     QSpinBox* m_delaySpin = nullptr;
     QLabel* m_summaryLabel = nullptr;
     QPushButton* m_launchBtn = nullptr;

@@ -227,7 +227,8 @@ class Application : public QApplication {
                         LaunchMode mode = LaunchMode::Normal,
                         int staggerDelayMs = 800,
                         std::shared_ptr<MinecraftTarget> targetToJoin = nullptr,
-                        const QString& offlineName = QString());
+                        const QString& offlineName = QString(),
+                        bool autoNumberOfflineNames = true);
     bool kill(BaseInstance* instance);
     bool killSession(BaseInstance* instance, LaunchTask* task);
     void closeCurrentWindow();

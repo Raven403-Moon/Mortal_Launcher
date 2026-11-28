@@ -1577,21 +1577,47 @@ bool Application::launchMultiple(BaseInstance* instance,
                                  LaunchMode mode,
                                  int staggerDelayMs,
                                  MinecraftTarget::Ptr targetToJoin,
-                                 const QString& offlineName)
+                                 const QString& offlineName,
+                                 bool autoNumberOfflineNames)
 {
     if (!instance || !instance->canLaunch() || m_updateRunning || copiesPerAccount <= 0) {
         return false;
     }
 
-    QList<MinecraftAccountPtr> launchQueue;
-    if (accounts.isEmpty()) {
+    struct LaunchQueueItem {
+        MinecraftAccountPtr account;
+        QString baseName;
+        bool resolveOfflineName = false;
+    };
+
+    QList<LaunchQueueItem> launchQueue;
+    QHash<QString, int> baseNameCounts;
+
+    auto enqueueAccount = [&](const MinecraftAccountPtr& acc) {
+        const bool usesOfflineOrDemoName =
+            (mode == LaunchMode::Offline || mode == LaunchMode::Demo || (acc && acc->accountType() == AccountType::Offline));
+        QString baseName;
+        if (usesOfflineOrDemoName) {
+            if (!offlineName.isEmpty()) {
+                baseName = offlineName;
+            } else if (acc && !acc->profileName().isEmpty()) {
+                baseName = acc->profileName();
+            } else {
+                baseName = QStringLiteral("Player");
+            }
+            baseNameCounts[baseName] += 1;
+        }
+        launchQueue.append({ acc, baseName, usesOfflineOrDemoName });
+    };
+
+    if (accounts.isEmpty() || mode == LaunchMode::Demo) {
         for (int c = 0; c < copiesPerAccount; ++c) {
-            launchQueue.append(nullptr);
+            enqueueAccount(nullptr);
         }
     } else {
         for (const auto& account : accounts) {
             for (int c = 0; c < copiesPerAccount; ++c) {
-                launchQueue.append(account);
+                enqueueAccount(account);
             }
         }
     }
@@ -1600,16 +1626,30 @@ bool Application::launchMultiple(BaseInstance* instance,
         return false;
     }
 
+    QHash<QString, int> baseNameSeq;
     const QString instId = instance->id();
     bool firstStarted = true;
     for (int i = 0; i < launchQueue.size(); ++i) {
-        const auto acc = launchQueue.at(i);
+        const auto& item = launchQueue.at(i);
+        QString resolvedName = offlineName;
+        if (item.resolveOfflineName) {
+            if (autoNumberOfflineNames && baseNameCounts.value(item.baseName) > 1) {
+                const int seq = ++baseNameSeq[item.baseName];
+                const QString suffix = QString("_%1").arg(seq);
+                const int maxBaseLen = qMax(1, 16 - static_cast<int>(suffix.length()));
+                resolvedName = item.baseName.left(maxBaseLen) + suffix;
+            } else if (resolvedName.isEmpty()) {
+                resolvedName = item.baseName;
+            }
+        }
+
+        const auto acc = item.account;
         if (i == 0 || staggerDelayMs <= 0) {
-            firstStarted &= launch(instance, mode, targetToJoin, acc, offlineName);
+            firstStarted &= launch(instance, mode, targetToJoin, acc, resolvedName);
         } else {
-            QTimer::singleShot(i * staggerDelayMs, this, [this, instId, mode, targetToJoin, acc, offlineName] {
+            QTimer::singleShot(i * staggerDelayMs, this, [this, instId, mode, targetToJoin, acc, resolvedName] {
                 if (auto* targetInst = instances() ? instances()->getInstanceById(instId) : nullptr) {
-                    launch(targetInst, mode, targetToJoin, acc, offlineName);
+                    launch(targetInst, mode, targetToJoin, acc, resolvedName);
                 }
             });
         }

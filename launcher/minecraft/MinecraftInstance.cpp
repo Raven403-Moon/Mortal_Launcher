@@ -347,7 +347,7 @@ void MinecraftInstance::populateLaunchMenu(QMenu* menu)
         MultiLaunchDialog dlg(this, menu->parentWidget());
         if (dlg.exec() == QDialog::Accepted) {
             APPLICATION->launchMultiple(this, dlg.selectedAccounts(), dlg.copiesPerAccount(), dlg.selectedLaunchMode(),
-                                        dlg.staggerDelayMs(), nullptr, dlg.offlineName());
+                                        dlg.staggerDelayMs(), nullptr, dlg.offlineName(), dlg.autoNumberOfflineNames());
         }
     });
 
