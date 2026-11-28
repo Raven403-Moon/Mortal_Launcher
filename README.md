@@ -34,6 +34,22 @@ cmake --preset windows_msvc -DCMAKE_C_COMPILER=cl.exe -DCMAKE_CXX_COMPILER=cl.ex
 cmake --build --preset windows_msvc --config Debug
 ```
 
+## Packaging (Setup, Optional Portable, UPX, GPG)
+
+Output files are placed in `dist/` using `scripts/package.ps1` (NSIS 3.13, optional UPX 5.x, optional GnuPG):
+
+```powershell
+# Default Setup installer only (dist/MortalLauncher-Setup.exe + SHA256SUMS.txt)
+.\scripts\package.ps1
+
+# Setup + Portable ZIP + UPX packing (main exe only) + GPG detached signatures (.asc)
+.\scripts\package.ps1 -EnablePortable -EnableUpx -EnableGpgSign
+
+# Equivalent CMake package target flags
+cmake --preset windows_msvc -DLauncher_PACKAGE_PORTABLE=ON -DLauncher_PACKAGE_UPX=ON -DLauncher_PACKAGE_GPG=ON
+cmake --build build --config Release --target package_bundle
+```
+
 ## Security & Configuration Notes
 
 - Never commit `.env` files, tokens, or local account files (`accounts.json`); `.env` and `secrets/` are ignored in `.gitignore`.

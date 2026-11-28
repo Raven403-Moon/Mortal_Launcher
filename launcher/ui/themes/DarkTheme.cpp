@@ -44,26 +44,26 @@ QString DarkTheme::id()
 
 QString DarkTheme::name()
 {
-    return QObject::tr("Dark");
+    return QObject::tr("Dark (Mortal Navy)");
 }
 
 QPalette DarkTheme::colorScheme()
 {
     QPalette darkPalette;
-    darkPalette.setColor(QPalette::Window, QColor(49, 49, 49));
-    darkPalette.setColor(QPalette::WindowText, Qt::white);
-    darkPalette.setColor(QPalette::Base, QColor(34, 34, 34));
-    darkPalette.setColor(QPalette::AlternateBase, QColor(42, 42, 42));
-    darkPalette.setColor(QPalette::ToolTipBase, Qt::white);
-    darkPalette.setColor(QPalette::ToolTipText, Qt::white);
-    darkPalette.setColor(QPalette::Text, Qt::white);
-    darkPalette.setColor(QPalette::Button, QColor(48, 48, 48));
-    darkPalette.setColor(QPalette::ButtonText, Qt::white);
-    darkPalette.setColor(QPalette::BrightText, Qt::red);
-    darkPalette.setColor(QPalette::Link, QColor(47, 163, 198));
-    darkPalette.setColor(QPalette::Highlight, QColor(150, 219, 89));
-    darkPalette.setColor(QPalette::HighlightedText, Qt::black);
-    darkPalette.setColor(QPalette::PlaceholderText, Qt::darkGray);
+    darkPalette.setColor(QPalette::Window, QColor(15, 23, 42));
+    darkPalette.setColor(QPalette::WindowText, QColor(241, 245, 249));
+    darkPalette.setColor(QPalette::Base, QColor(10, 16, 30));
+    darkPalette.setColor(QPalette::AlternateBase, QColor(20, 30, 50));
+    darkPalette.setColor(QPalette::ToolTipBase, QColor(15, 23, 42));
+    darkPalette.setColor(QPalette::ToolTipText, QColor(226, 232, 240));
+    darkPalette.setColor(QPalette::Text, QColor(241, 245, 249));
+    darkPalette.setColor(QPalette::Button, QColor(24, 36, 60));
+    darkPalette.setColor(QPalette::ButtonText, QColor(241, 245, 249));
+    darkPalette.setColor(QPalette::BrightText, QColor(56, 189, 248));
+    darkPalette.setColor(QPalette::Link, QColor(56, 189, 248));
+    darkPalette.setColor(QPalette::Highlight, QColor(14, 165, 233));
+    darkPalette.setColor(QPalette::HighlightedText, QColor(255, 255, 255));
+    darkPalette.setColor(QPalette::PlaceholderText, QColor(100, 116, 139));
     return fadeInactive(darkPalette, fadeAmount(), fadeColor());
 }
 
@@ -74,7 +74,7 @@ double DarkTheme::fadeAmount()
 
 QColor DarkTheme::fadeColor()
 {
-    return QColor(49, 49, 49);
+    return QColor(15, 23, 42);
 }
 
 bool DarkTheme::hasStyleSheet()
@@ -84,7 +84,20 @@ bool DarkTheme::hasStyleSheet()
 
 QString DarkTheme::appStyleSheet()
 {
-    return "QToolTip { color: #ffffff; background-color: #2a82da; border: 1px solid white; }";
+    return QStringLiteral(
+        "QToolTip { color: #e2e8f0; background-color: #0f172a; border: 1px solid #38bdf8; padding: 3px 6px; }"
+        "QToolBar { background-color: #111c32; border-bottom: 1px solid #1e293b; spacing: 3px; }"
+        "QToolBar#instanceToolBar { border-left: 1px solid #1e293b; border-bottom: none; }"
+        "QToolButton { border-radius: 4px; padding: 3px 6px; }"
+        "QToolButton:hover { background-color: rgba(56, 189, 248, 0.16); border: 1px solid rgba(56, 189, 248, 0.35); }"
+        "QToolButton:pressed, QToolButton:checked { background-color: rgba(14, 165, 233, 0.28); border: 1px solid #38bdf8; }"
+        "QStatusBar { background-color: #0b1222; border-top: 1px solid #1e293b; color: #94a3b8; }"
+        "QPushButton { border: 1px solid #334155; border-radius: 4px; padding: 4px 10px; background-color: #18243c; }"
+        "QPushButton:hover { border-color: #38bdf8; background-color: #1e2f4f; }"
+        "QPushButton:pressed { background-color: #0284c7; border-color: #7dd3fc; }"
+        "QTabBar::tab { background: #141e32; border: 1px solid #1e293b; border-radius: 4px; padding: 4px 10px; margin-right: 3px; }"
+        "QTabBar::tab:selected { background: #0f2942; border-color: #38bdf8; color: #f8fafc; }"
+        "QTabBar::tab:hover:!selected { background: #1a2944; }");
 }
 
 QString DarkTheme::tooltip()

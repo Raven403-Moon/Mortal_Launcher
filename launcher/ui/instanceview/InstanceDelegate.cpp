@@ -72,13 +72,25 @@ ListViewDelegate::ListViewDelegate(QObject* parent) : QStyledItemDelegate(parent
 
 void drawSelectionRect(QPainter* painter, const QStyleOptionViewItem& option, const QRect& rect)
 {
-    if ((option.state & QStyle::State_Selected))
-        painter->fillRect(rect, option.palette.brush(QPalette::Highlight));
-    else {
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    const QRectF frameRect = QRectF(rect).adjusted(1.5, 1.0, -1.5, -1.0);
+    if ((option.state & QStyle::State_Selected)) {
+        QColor fill = option.palette.color(QPalette::Highlight);
+        fill.setAlpha(185);
+        QColor border = option.palette.color(QPalette::Link);
+        border.setAlpha(235);
+        painter->setBrush(fill);
+        painter->setPen(QPen(border, 1.5));
+        painter->drawRoundedRect(frameRect, 6.0, 6.0);
+    } else {
         QColor backgroundColor = option.palette.color(QPalette::Window);
-        backgroundColor.setAlpha(160);
-        painter->fillRect(rect, QBrush(backgroundColor));
+        backgroundColor.setAlpha(155);
+        painter->setBrush(backgroundColor);
+        painter->setPen(QPen(QColor(56, 189, 248, 32), 1.0));
+        painter->drawRoundedRect(frameRect, 6.0, 6.0);
     }
+    painter->restore();
 }
 
 void drawFocusRect(QPainter* painter, const QStyleOptionViewItem& option, const QRect& rect)
@@ -165,8 +177,8 @@ void drawBadges(QPainter* painter, const QStyleOptionViewItem& option, BaseInsta
                     const QString countText = QString::number(activeSessions);
                     const QRect pillRect(badgeRect.right() - 13, badgeRect.bottom() - 11, 14, 12);
                     painter->setRenderHint(QPainter::Antialiasing, true);
-                    painter->setBrush(QColor(25, 118, 210));
-                    painter->setPen(QPen(Qt::white, 1));
+                    painter->setBrush(QColor(14, 165, 233));
+                    painter->setPen(QPen(QColor(224, 242, 254), 1));
                     painter->drawRoundedRect(pillRect, 4, 4);
                     painter->drawText(pillRect, Qt::AlignCenter, countText);
                     painter->restore();

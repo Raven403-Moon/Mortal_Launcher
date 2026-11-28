@@ -505,3 +505,40 @@ if(BUILD_TESTING)
 endif()
 # NOTE: this must always be last to appease the CMake deity of quirky install command evaluation order.
 add_subdirectory(launcher)
+
+if(WIN32)
+    option(Launcher_PACKAGE_SETUP "Include NSIS Setup installer when running package_bundle target" ON)
+    option(Launcher_PACKAGE_PORTABLE "Include Portable folder and ZIP when running package_bundle target" OFF)
+    option(Launcher_PACKAGE_UPX "Pack mortallauncher.exe with UPX when running package_bundle target" OFF)
+    option(Launcher_PACKAGE_GPG "Sign generated packages with GPG when running package_bundle target" OFF)
+    set(Launcher_GPG_KEY_ID "09617B5442C8AB6D" CACHE STRING "Default GPG key ID used by package_bundle")
+
+    set(_mortal_pkg_deps "${Launcher_Name}")
+    foreach(_pkg_target "${Launcher_Name}_filelink" "${Launcher_Name}_updater" NewLaunch NewLaunchLegacy JavaCheck)
+        if(TARGET ${_pkg_target})
+            list(APPEND _mortal_pkg_deps "${_pkg_target}")
+        endif()
+    endforeach()
+
+    set(_mortal_pkg_args "-SkipBuild" "-BuildType" "$<CONFIG>")
+    if(NOT Launcher_PACKAGE_SETUP)
+        list(APPEND _mortal_pkg_args "-NoSetup")
+    endif()
+    if(Launcher_PACKAGE_PORTABLE)
+        list(APPEND _mortal_pkg_args "-EnablePortable")
+    endif()
+    if(Launcher_PACKAGE_UPX)
+        list(APPEND _mortal_pkg_args "-EnableUpx")
+    endif()
+    if(Launcher_PACKAGE_GPG)
+        list(APPEND _mortal_pkg_args "-EnableGpgSign" "-GpgKeyId" "${Launcher_GPG_KEY_ID}")
+    endif()
+
+    add_custom_target(package_bundle
+        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${CMAKE_SOURCE_DIR}/scripts/package.ps1" ${_mortal_pkg_args}
+        DEPENDS ${_mortal_pkg_deps}
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        COMMENT "Packaging Mortal Launcher ($<CONFIG>)"
+        VERBATIM
+    )
+endif()

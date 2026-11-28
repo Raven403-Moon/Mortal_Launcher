@@ -31,6 +31,9 @@ build
 # Install dirs
 install
 /install-*
+/dist/
+MortalLauncher-Setup.exe
+MortalLauncher-Portable.zip
 
 # Ctags File
 tags

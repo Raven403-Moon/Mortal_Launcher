@@ -194,8 +194,9 @@ void VisualGroup::drawHeader(QPainter* painter, const QStyleOptionViewItem& opti
 
     // BEGIN: horizontal line
     {
-        penColor.setAlphaF(0.05f);
-        pen.setColor(penColor);
+        QColor accentColor(56, 189, 248);
+        accentColor.setAlphaF(0.22f);
+        pen.setColor(accentColor);
         painter->setPen(pen);
         // startPoint is left + arrow + text + space
         const int startPoint =

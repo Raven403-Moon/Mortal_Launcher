@@ -458,6 +458,100 @@ void InstanceView::paintEvent([[maybe_unused]] QPaintEvent* event)
     executeDelayedItemsLayout();
 
     QPainter painter(this->viewport());
+    const QRect viewRect = this->viewport()->rect();
+
+    // Render Mortal Launcher tech grid + geometric monogram background
+    {
+        painter.save();
+        const QColor baseColor = palette().color(QPalette::Base);
+        const bool isDark = baseColor.lightness() < 128;
+
+        QLinearGradient bgGrad(viewRect.topLeft(), viewRect.bottomRight());
+        if (isDark) {
+            bgGrad.setColorAt(0.0, QColor(9, 15, 29));
+            bgGrad.setColorAt(0.6, QColor(13, 22, 40));
+            bgGrad.setColorAt(1.0, QColor(11, 28, 48));
+        } else {
+            bgGrad.setColorAt(0.0, baseColor);
+            bgGrad.setColorAt(1.0, baseColor.darker(104));
+        }
+        painter.fillRect(viewRect, bgGrad);
+
+        // Subtle cyan ambient glow near bottom-right monogram
+        QRadialGradient glow(QPointF(viewRect.right() - 90.0, viewRect.bottom() - 80.0), 280.0);
+        glow.setColorAt(0.0, QColor(14, 165, 233, isDark ? 28 : 16));
+        glow.setColorAt(1.0, Qt::transparent);
+        painter.fillRect(viewRect, glow);
+
+        // Fine 36px tech grid and 144px intersection crosshairs
+        constexpr int gridStep = 36;
+        const int ox = horizontalOffset() % gridStep;
+        const int oy = verticalOffset() % gridStep;
+        const QColor fineGridColor = isDark ? QColor(56, 189, 248, 16) : QColor(14, 116, 144, 14);
+        const QColor majorMarkColor = isDark ? QColor(125, 211, 252, 34) : QColor(14, 116, 144, 28);
+
+        painter.setPen(QPen(fineGridColor, 1));
+        for (int x = -ox; x <= viewRect.width(); x += gridStep) {
+            painter.drawLine(x, 0, x, viewRect.height());
+        }
+        for (int y = -oy; y <= viewRect.height(); y += gridStep) {
+            painter.drawLine(0, y, viewRect.width(), y);
+        }
+
+        constexpr int majorStep = gridStep * 4;
+        const int mox = horizontalOffset() % majorStep;
+        const int moy = verticalOffset() % majorStep;
+        painter.setPen(QPen(majorMarkColor, 1));
+        for (int x = -mox; x <= viewRect.width(); x += majorStep) {
+            for (int y = -moy; y <= viewRect.height(); y += majorStep) {
+                painter.drawLine(x - 3, y, x + 3, y);
+                painter.drawLine(x, y - 3, x, y + 3);
+            }
+        }
+
+        // Bottom-right geometric metallic M monogram watermark
+        const int badgeSide = 140;
+        const QPointF anchor(viewRect.right() - badgeSide - 26, viewRect.bottom() - badgeSide - 34);
+        if (viewRect.width() > 260 && viewRect.height() > 220) {
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            const qreal s = badgeSide;
+            const auto pt = [&](qreal nx, qreal ny) {
+                return QPointF(anchor.x() + nx * s, anchor.y() + ny * s);
+            };
+
+            QPolygonF oct;
+            oct << pt(0.18, 0.04) << pt(0.82, 0.04) << pt(0.96, 0.18) << pt(0.96, 0.82)
+                << pt(0.82, 0.96) << pt(0.18, 0.96) << pt(0.04, 0.82) << pt(0.04, 0.18);
+            painter.setPen(QPen(QColor(56, 189, 248, isDark ? 42 : 28), 1.5));
+            painter.setBrush(QColor(15, 23, 42, isDark ? 52 : 16));
+            painter.drawPolygon(oct);
+
+            QPolygonF mLeft;
+            mLeft << pt(0.22, 0.75) << pt(0.22, 0.29) << pt(0.32, 0.24) << pt(0.32, 0.75);
+            QPolygonF mRight;
+            mRight << pt(0.68, 0.75) << pt(0.68, 0.24) << pt(0.78, 0.29) << pt(0.78, 0.75);
+            QPolygonF mCore;
+            mCore << pt(0.32, 0.24) << pt(0.50, 0.47) << pt(0.68, 0.24)
+                  << pt(0.68, 0.37) << pt(0.50, 0.61) << pt(0.32, 0.37);
+
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(148, 163, 184, isDark ? 36 : 26));
+            painter.drawPolygon(mLeft);
+            painter.drawPolygon(mRight);
+            painter.setBrush(QColor(56, 189, 248, isDark ? 48 : 34));
+            painter.drawPolygon(mCore);
+
+            QFont tagFont = painter.font();
+            tagFont.setBold(true);
+            tagFont.setPointSize(8);
+            tagFont.setLetterSpacing(QFont::AbsoluteSpacing, 1.8);
+            painter.setFont(tagFont);
+            painter.setPen(QColor(125, 211, 252, isDark ? 64 : 46));
+            const QRectF tagRect(anchor.x() - 10, anchor.y() + s + 4, s + 20, 18);
+            painter.drawText(tagRect, Qt::AlignCenter, QStringLiteral("MORTAL LAUNCHER"));
+        }
+        painter.restore();
+    }
 
     if (m_cat) {
         m_cat->paint(&painter, this->viewport()->rect());

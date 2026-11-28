@@ -11,9 +11,15 @@ Name "@Launcher_DisplayName@"
 InstallDir "$LOCALAPPDATA\Programs\@Launcher_CommonName@"
 InstallDirRegKey HKCU "Software\@Launcher_CommonName@" "InstallDir"
 RequestExecutionLevel user
-OutFile "../@Launcher_CommonName@-Setup.exe"
+!ifndef SETUP_OUT_FILE
+  !define SETUP_OUT_FILE "../@Launcher_CommonName@-Setup.exe"
+!endif
+OutFile "${SETUP_OUT_FILE}"
 
-!define MUI_ICON "../@Launcher_Branding_ICO@"
+!ifndef SETUP_ICON_FILE
+  !define SETUP_ICON_FILE "../@Launcher_Branding_ICO@"
+!endif
+!define MUI_ICON "${SETUP_ICON_FILE}"
 
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\@Launcher_CommonName@"
 
@@ -376,7 +382,7 @@ Section "@Launcher_DisplayName@"
 
   File "@Launcher_APP_BINARY_NAME@.exe"
   File "@Launcher_APP_BINARY_NAME@_filelink.exe"
-  File "@Launcher_APP_BINARY_NAME@_updater.exe"
+  File /nonfatal "@Launcher_APP_BINARY_NAME@_updater.exe"
   File "qt.conf"
   File "qtlogging.ini"
   File *.dll
