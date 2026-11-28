@@ -51,6 +51,12 @@ secrets/
 .env.*
 GEMINI.md
 run/
+/docs/
+/logs/
+/accounts.json
+/mortallauncher.cfg
+*.asc
+*.sig
 
 .cache/
 
