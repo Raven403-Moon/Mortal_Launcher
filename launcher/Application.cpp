@@ -2259,11 +2259,14 @@ Meta::Index* Application::metadataIndex()
 
 void Application::updateCapabilities()
 {
+    const Capabilities prevCapabilities = m_capabilities;
     m_capabilities = None;
-    if (!getMSAClientID().isEmpty())
+    if (!getMSAClientID().trimmed().isEmpty())
         m_capabilities |= SupportsMSA;
-    if (!getFlameAPIKey().isEmpty())
+    if (!getFlameAPIKey().trimmed().isEmpty())
         m_capabilities |= SupportsFlame;
+    if (!BuildConfig.IMGUR_CLIENT_ID.trimmed().isEmpty())
+        m_capabilities |= SupportsImgur;
 
 #ifdef Q_OS_LINUX
     if (gamemode_query_status() >= 0)
@@ -2272,6 +2275,9 @@ void Application::updateCapabilities()
     if (!LibraryUtils::findMangoHud().isEmpty())
         m_capabilities |= SupportsMangoHud;
 #endif
+    if (m_capabilities != prevCapabilities) {
+        emit capabilitiesChanged();
+    }
 }
 
 void Application::detectLibraries()
@@ -2302,22 +2308,22 @@ QString Application::getJarPath(QString jarFile)
 
 QString Application::getMSAClientID()
 {
-    QString clientIDOverride = m_settings->get("MSAClientIDOverride").toString();
+    QString clientIDOverride = m_settings->get("MSAClientIDOverride").toString().trimmed();
     if (!clientIDOverride.isEmpty()) {
         return clientIDOverride;
     }
 
-    return BuildConfig.MSA_CLIENT_ID;
+    return BuildConfig.MSA_CLIENT_ID.trimmed();
 }
 
 QString Application::getFlameAPIKey()
 {
-    QString keyOverride = m_settings->get("FlameKeyOverride").toString();
+    QString keyOverride = m_settings->get("FlameKeyOverride").toString().trimmed();
     if (!keyOverride.isEmpty()) {
         return keyOverride;
     }
 
-    return BuildConfig.FLAME_API_KEY;
+    return BuildConfig.FLAME_API_KEY.trimmed();
 }
 
 QString Application::getModrinthAPIToken()

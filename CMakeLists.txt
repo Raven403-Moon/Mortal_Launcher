@@ -206,8 +206,12 @@ set(Launcher_BUILD_ARTIFACT "${_mortal_default_build_artifact}" CACHE STRING "Ar
 # The metadata server
 set(Launcher_META_URL "https://meta.prismlauncher.org/v1/" CACHE STRING "URL to fetch Launcher's meta files from.")
 
-# Imgur API Client ID
-set(Launcher_IMGUR_CLIENT_ID "5b97b0713fba4a3" CACHE STRING "Client ID you can get from Imgur when you register an application")
+# Imgur API Client ID (optional; leave empty to disable Imgur screenshot uploads)
+set(_mortal_default_imgur_client_id "")
+if(DEFINED ENV{Launcher_IMGUR_CLIENT_ID} AND NOT "$ENV{Launcher_IMGUR_CLIENT_ID}" STREQUAL "")
+    set(_mortal_default_imgur_client_id "$ENV{Launcher_IMGUR_CLIENT_ID}")
+endif()
+set(Launcher_IMGUR_CLIENT_ID "${_mortal_default_imgur_client_id}" CACHE STRING "Optional Client ID from Imgur when registering an application; empty disables Imgur upload")
 
 # Bug tracker URL
 set(Launcher_BUG_TRACKER_URL "https://github.com/Raven403-Moon/Mortal_Launcher/issues" CACHE STRING "URL for the bug tracker.")
@@ -255,22 +259,39 @@ elseif(WIN32)
     set(Launcher_OPENAL_LIBRARY_NAME "OpenAL.dll" CACHE STRING "Name of native openal library")
 endif()
 
-# API Keys
-# NOTE: These API keys are here for convenience. If you rebrand this software or intend to break the terms of service
-# of these platforms, please change these API keys beforehand.
-# Be aware that if you were to use these API keys for malicious purposes they might get revoked, which might cause
-# breakage to thousands of users.
-# If you don't plan to use these features of this software, you can just remove these values.
+# Optional API Keys: disabled cleanly when omitted (empty string).
+# Supply your own keys via -DLauncher_MSA_CLIENT_ID / -DLauncher_CURSEFORGE_API_KEY / -DLauncher_IMGUR_CLIENT_ID,
+# environment variables, or scripts/package.ps1 parameters.
 
-# By using this key in your builds you accept the terms of use laid down in
+# By using a Microsoft Identity Platform client ID in your builds you accept:
 # https://docs.microsoft.com/en-us/legal/microsoft-identity-platform/terms-of-use
-set(Launcher_MSA_CLIENT_ID "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb" CACHE STRING "Client ID you can get from Microsoft Identity Platform when you register an application")
+set(_mortal_default_msa_client_id "")
+if(DEFINED ENV{Launcher_MSA_CLIENT_ID} AND NOT "$ENV{Launcher_MSA_CLIENT_ID}" STREQUAL "")
+    set(_mortal_default_msa_client_id "$ENV{Launcher_MSA_CLIENT_ID}")
+endif()
+set(Launcher_MSA_CLIENT_ID "${_mortal_default_msa_client_id}" CACHE STRING "Optional Client ID from Microsoft Identity Platform; empty disables Microsoft auth unless overridden at runtime")
 
-# By using this key in your builds you accept the terms and conditions laid down in
+# By using a CurseForge API key in your builds you accept:
 # https://support.curseforge.com/en/support/solutions/articles/9000207405-curse-forge-3rd-party-api-terms-and-conditions
-# NOTE: CurseForge requires you to change this if you make any kind of derivative work.
-# This key was issued specifically for Prism Launcher
-set(Launcher_CURSEFORGE_API_KEY "$2a$10$wuAJuNZuted3NORVmpgUC.m8sI.pv1tOPKZyBgLFGjxFp/br0lZCC" CACHE STRING "API key for the CurseForge platform")
+set(_mortal_default_curseforge_api_key "")
+if(DEFINED ENV{Launcher_CURSEFORGE_API_KEY} AND NOT "$ENV{Launcher_CURSEFORGE_API_KEY}" STREQUAL "")
+    set(_mortal_default_curseforge_api_key "$ENV{Launcher_CURSEFORGE_API_KEY}")
+endif()
+set(Launcher_CURSEFORGE_API_KEY "${_mortal_default_curseforge_api_key}" CACHE STRING "Optional API key for CurseForge; empty disables CurseForge integration unless overridden at runtime")
+
+set(_mortal_msa_status "disabled")
+if(NOT "${Launcher_MSA_CLIENT_ID}" STREQUAL "")
+    set(_mortal_msa_status "enabled")
+endif()
+set(_mortal_cf_status "disabled")
+if(NOT "${Launcher_CURSEFORGE_API_KEY}" STREQUAL "")
+    set(_mortal_cf_status "enabled")
+endif()
+set(_mortal_imgur_status "disabled")
+if(NOT "${Launcher_IMGUR_CLIENT_ID}" STREQUAL "")
+    set(_mortal_imgur_status "enabled")
+endif()
+message(STATUS "Optional API keys: MSA=${_mortal_msa_status}, CurseForge=${_mortal_cf_status}, Imgur=${_mortal_imgur_status}")
 
 set(Launcher_COMPILER_NAME ${CMAKE_CXX_COMPILER_ID})
 set(Launcher_COMPILER_VERSION ${CMAKE_CXX_COMPILER_VERSION})

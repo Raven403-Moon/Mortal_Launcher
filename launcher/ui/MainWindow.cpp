@@ -979,6 +979,16 @@ void MainWindow::processURLs(QList<QUrl> urls)
 
             QUrl dl_url;
             if (url.scheme() == "curseforge" || (url.scheme() == BuildConfig.LAUNCHER_APP_BINARY_NAME && url.host() == "install")) {
+                if (!APPLICATION->capabilities().testFlag(Application::SupportsFlame)) {
+                    CustomMessageBox::selectable(
+                        this, tr("CurseForge Disabled"),
+                        tr("CurseForge integration is disabled because no CurseForge API key is configured. "
+                           "Set one in Settings -> APIs or rebuild with Launcher_CURSEFORGE_API_KEY."),
+                        QMessageBox::Warning)
+                        ->show();
+                    continue;
+                }
+
                 // need to find the download link for the modpack / resource
                 // format of url curseforge://install?addonId=IDHERE&fileId=IDHERE
                 // format of url binaryname://install?platform=curseforge&addonId=IDHERE&fileId=IDHERE

@@ -2,6 +2,10 @@ param(
     [ValidateSet("Release", "Debug")]
     [string]$BuildType = "Release",
     [switch]$SkipBuild,
+    [switch]$Configure,
+    [string]$MsaClientId = "",
+    [string]$CurseForgeApiKey = "",
+    [string]$ImgurClientId = "",
     [switch]$EnableSetup = $true,
     [switch]$NoSetup,
     [switch]$EnablePortable,
@@ -12,6 +16,21 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+if (-not $PSBoundParameters.ContainsKey("MsaClientId") -and -not [string]::IsNullOrEmpty($env:Launcher_MSA_CLIENT_ID)) {
+    $MsaClientId = $env:Launcher_MSA_CLIENT_ID
+}
+if (-not $PSBoundParameters.ContainsKey("CurseForgeApiKey") -and -not [string]::IsNullOrEmpty($env:Launcher_CURSEFORGE_API_KEY)) {
+    $CurseForgeApiKey = $env:Launcher_CURSEFORGE_API_KEY
+}
+if (-not $PSBoundParameters.ContainsKey("ImgurClientId") -and -not [string]::IsNullOrEmpty($env:Launcher_IMGUR_CLIENT_ID)) {
+    $ImgurClientId = $env:Launcher_IMGUR_CLIENT_ID
+}
+
+function Format-CMakeString([string]$Value) {
+    if ($null -eq $Value) { return "" }
+    return $Value.Replace('\', '\\').Replace('"', '\"').Replace('$', '\$')
+}
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $buildDir = Join-Path $repoRoot "build"
@@ -53,12 +72,32 @@ $env:PATH = "$ninjaDir;$cmakeBinDir;$qtBinDir;$env:PATH"
 
 Push-Location $repoRoot
 try {
-    if (-not $SkipBuild) {
-        Write-Host "[1/5] Building Mortal Launcher ($BuildType)..."
+    if ((-not $SkipBuild) -or $Configure) {
         $vcvars = "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat"
         if (-not (Test-Path $vcvars)) { throw "vcvars64.bat not found at $vcvars" }
-        cmd.exe /c "call `"$vcvars`" && cmake --build --preset windows_msvc --config $BuildType"
-        if ($LASTEXITCODE -ne 0) { throw "Build failed with exit code $LASTEXITCODE" }
+
+        $preloadFile = Join-Path $env:TEMP ("mortal_api_preload_" + [guid]::NewGuid().ToString("N") + ".cmake")
+        try {
+            $preloadLines = @(
+                ('set(Launcher_MSA_CLIENT_ID "{0}" CACHE STRING "" FORCE)' -f (Format-CMakeString $MsaClientId)),
+                ('set(Launcher_CURSEFORGE_API_KEY "{0}" CACHE STRING "" FORCE)' -f (Format-CMakeString $CurseForgeApiKey)),
+                ('set(Launcher_IMGUR_CLIENT_ID "{0}" CACHE STRING "" FORCE)' -f (Format-CMakeString $ImgurClientId))
+            )
+            Set-Content -Path $preloadFile -Value $preloadLines -Encoding UTF8
+
+            Write-Host "[0/5] Configuring CMake preset windows_msvc (MSA=$(if ($MsaClientId) {'enabled'} else {'disabled'}), CurseForge=$(if ($CurseForgeApiKey) {'enabled'} else {'disabled'}), Imgur=$(if ($ImgurClientId) {'enabled'} else {'disabled'}))..."
+            $cfgCmd = "call `"$vcvars`" && cmake -C `"$preloadFile`" --preset windows_msvc -DCMAKE_C_COMPILER=cl.exe -DCMAKE_CXX_COMPILER=cl.exe -DCMAKE_PREFIX_PATH=C:/Qt/6.10.2/msvc2022_64 -DLauncher_APP_BINARY_NAME=mortallauncher -DLauncher_UPDATER_GITHUB_REPO=https://github.com/Raven403-Moon/Mortal_Launcher -DLauncher_BUILD_ARTIFACT=Windows-MSVC -DLauncher_BUG_TRACKER_URL=https://github.com/Raven403-Moon/Mortal_Launcher/issues"
+            if (-not $SkipBuild) {
+                Write-Host "[1/5] Building Mortal Launcher ($BuildType)..."
+                $cfgCmd += " && cmake --build --preset windows_msvc --config $BuildType"
+            }
+            cmd.exe /c $cfgCmd
+            if ($LASTEXITCODE -ne 0) { throw "Configure/Build failed with exit code $LASTEXITCODE" }
+        } finally {
+            if (Test-Path $preloadFile) {
+                Remove-Item -Force $preloadFile -ErrorAction SilentlyContinue
+            }
+        }
     } else {
         Write-Host "[1/5] Skipping compile (--SkipBuild specified)."
     }

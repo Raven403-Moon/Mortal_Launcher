@@ -83,11 +83,21 @@ AccountListPage::AccountListPage(QWidget* parent) : QMainWindow(parent), ui(new 
 
     updateButtonStates();
 
-    // Xbox authentication won't work without a client identifier, so disable the button if it is missing
-    if (~APPLICATION->capabilities() & Application::SupportsMSA) {
-        ui->actionAddMicrosoft->setVisible(false);
-        ui->actionAddMicrosoft->setToolTip(tr("No Microsoft Authentication client ID was set."));
-    }
+    auto updateMsaVisibility = [this]() {
+        const bool supportsMsa = APPLICATION->capabilities().testFlag(Application::SupportsMSA);
+        ui->actionAddMicrosoft->setVisible(supportsMsa);
+        ui->actionAddMicrosoft->setEnabled(supportsMsa);
+        ui->actionAddMicrosoft->setToolTip(supportsMsa ? tr("Add Microsoft account")
+                                                       : tr("No Microsoft Authentication client ID was set."));
+        ui->listView->setEmptyString(
+            supportsMsa ? tr("Welcome!\n"
+                             "If you're new here, you can select the \"Add Microsoft\" button to link your Microsoft account.")
+                        : tr("Welcome!\n"
+                             "Microsoft authentication is disabled because no Microsoft Authentication client ID is set.\n"
+                             "You can configure one in Settings -> APIs, or use an offline account once an eligible account exists."));
+    };
+    updateMsaVisibility();
+    connect(APPLICATION, &Application::capabilitiesChanged, this, updateMsaVisibility);
 }
 
 AccountListPage::~AccountListPage()
@@ -129,6 +139,15 @@ void AccountListPage::listChanged()
 
 void AccountListPage::on_actionAddMicrosoft_triggered()
 {
+    if (!APPLICATION->capabilities().testFlag(Application::SupportsMSA)) {
+        CustomMessageBox::selectable(this, tr("Microsoft Authentication Disabled"),
+                                     tr("No Microsoft Authentication client ID is configured. "
+                                        "Set one in Settings -> APIs or rebuild with Launcher_MSA_CLIENT_ID."),
+                                     QMessageBox::Warning)
+            ->show();
+        return;
+    }
+
     auto account = MSALoginDialog::newAccount(this);
     if (account) {
         m_accounts->addAccount(account);

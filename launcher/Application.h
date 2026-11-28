@@ -113,6 +113,7 @@ class Application : public QApplication {
         SupportsFlame = 1 << 1,
         SupportsGameMode = 1 << 2,
         SupportsMangoHud = 1 << 3,
+        SupportsImgur = 1 << 4,
     };
     Q_DECLARE_FLAGS(Capabilities, Capability)
 
@@ -215,6 +216,7 @@ class Application : public QApplication {
     int currentCatChanged(int index);
 
     void oauthReplyRecieved(QVariantMap);
+    void capabilitiesChanged();
 
 #ifdef Q_OS_MACOS
     void clickedOnDock();

@@ -163,7 +163,7 @@ void APIPage::applySettings()
     s->set("PastebinType", ui->pasteTypeComboBox->currentData().toInt());
     s->set("PastebinCustomAPIBase", ui->baseURLEntry->text());
 
-    QString msaClientID = ui->msaClientID->text();
+    QString msaClientID = ui->msaClientID->text().trimmed();
     s->set("MSAClientIDOverride", msaClientID);
     QUrl metaURL(ui->metaURL->text());
     QUrl resourceURL(ui->resourceURL->text());
@@ -196,12 +196,14 @@ void APIPage::applySettings()
     s->set("MetaURLOverride", metaURL.toString());
     s->set("ResourceURLOverride", resourceURL.toString());
     s->set("LegacyFMLLibsURLOverride", fmlLibsURL.toString());
-    QString flameKey = ui->flameKey->text();
+    QString flameKey = ui->flameKey->text().trimmed();
     s->set("FlameKeyOverride", flameKey);
-    QString modrinthToken = ui->modrinthToken->text();
+    QString modrinthToken = ui->modrinthToken->text().trimmed();
     s->set("ModrinthToken", modrinthToken);
     s->set("UserAgentOverride", ui->userAgentLineEdit->text());
     s->set("TechnicClientID", ui->technicClientID->text());
+
+    APPLICATION->updateCapabilities();
 }
 
 bool APIPage::apply()

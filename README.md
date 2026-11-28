@@ -46,8 +46,11 @@ cmake --preset windows_msvc -DCMAKE_C_COMPILER=cl.exe -DCMAKE_CXX_COMPILER=cl.ex
 cmake --build --preset windows_msvc --config Release
 ctest --test-dir build -C Release -E FileSystem --output-on-failure
 
-# Build NSIS Setup + Portable ZIP
+# Build NSIS Setup + Portable ZIP (external API keys disabled cleanly when omitted)
 .\scripts\package.ps1 -EnablePortable
+
+# Optional API keys at build time (MSA / CurseForge / Imgur)
+.\scripts\package.ps1 -EnablePortable -MsaClientId "<client-id>" -CurseForgeApiKey '<api-key>' -ImgurClientId "<imgur-id>"
 
 # Optional UPX packing (main exe only) and GPG detached signatures (.asc)
 .\scripts\package.ps1 -EnablePortable -EnableUpx -EnableGpgSign
@@ -59,9 +62,9 @@ In accordance with Prism Launcher's upstream forking and redistribution policy a
 
 1. **Non-Affiliation**: Mortal Launcher is a modified fork, is **not** Prism Launcher, and is **not** endorsed by or affiliated with the Prism Launcher project (`https://prismlauncher.org`).
 2. **API Keys Policy**:
-   - Upstream API keys (`Launcher_MSA_CLIENT_ID`, `Launcher_CURSEFORGE_API_KEY`, and `Launcher_IMGUR_CLIENT_ID`) in [CMakeLists.txt](CMakeLists.txt) remain configurable build options.
-   - Before distributing public binary releases, you should inspect [CMakeLists.txt](CMakeLists.txt) and replace Prism Launcher's API keys with your own registered credentials (in particular, CurseForge requires derivative works to replace the API key issued for Prism Launcher) or set them to empty strings (`""`) to compile with those integrations disabled.
-   - Building or redistributing this software without removing or replacing those keys constitutes acceptance of the respective third-party terms:
+   - Upstream API keys (`Launcher_MSA_CLIENT_ID`, `Launcher_CURSEFORGE_API_KEY`, and `Launcher_IMGUR_CLIENT_ID`) default to empty strings (`""`) in [CMakeLists.txt](CMakeLists.txt). Omitting them builds with Microsoft authentication, CurseForge integration, and Imgur screenshot uploads cleanly disabled.
+   - Supply your own registered credentials at build time via `-DLauncher_...` / `scripts/package.ps1` flags (or configure Microsoft/CurseForge keys at runtime under `Settings -> APIs`), and never copy third-party Prism-exclusive keys into public derivative releases.
+   - Building or distributing binaries with third-party keys constitutes acceptance of the respective terms:
      - Microsoft Identity Platform Terms of Use (`https://docs.microsoft.com/en-us/legal/microsoft-identity-platform/terms-of-use`)
      - CurseForge 3rd Party API Terms and Conditions (`https://support.curseforge.com/en/support/solutions/articles/9000207405-curse-forge-3rd-party-api-terms-and-conditions`)
 3. **Distribution Platform Slug**: If packaging for a specific distribution or platform repository, set `Launcher_BUILD_PLATFORM` cleanly to identify that distribution.

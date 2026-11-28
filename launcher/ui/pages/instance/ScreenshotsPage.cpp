@@ -293,6 +293,13 @@ ScreenshotsPage::ScreenshotsPage(QString path, QWidget* parent)
     ui->listView->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(ui->listView, &QListView::customContextMenuRequested, this, &ScreenshotsPage::showContextMenu);
     connect(ui->listView, &QAbstractItemView::activated, this, &ScreenshotsPage::onItemActivated);
+
+    const bool supportsImgur = APPLICATION->capabilities().testFlag(Application::SupportsImgur);
+    ui->actionUpload->setVisible(supportsImgur);
+    ui->actionUpload->setEnabled(false);
+    if (!supportsImgur) {
+        ui->actionUpload->setToolTip(tr("No Imgur client ID was set."));
+    }
 }
 
 bool ScreenshotsPage::eventFilter(QObject* obj, QEvent* evt)
@@ -336,6 +343,10 @@ ScreenshotsPage::~ScreenshotsPage()
 void ScreenshotsPage::showContextMenu(const QPoint& pos)
 {
     auto* menu = ui->toolBar->createContextMenu(this, tr("Context menu"));
+
+    if (!APPLICATION->capabilities().testFlag(Application::SupportsImgur)) {
+        menu->removeAction(ui->actionUpload);
+    }
 
     if (ui->listView->selectionModel()->selectedIndexes().size() > 1) {
         menu->removeAction(ui->actionCopy_Image);
@@ -381,7 +392,7 @@ void ScreenshotsPage::onCurrentSelectionChanged(const QItemSelection& /*selected
         }
     }
 
-    ui->actionUpload->setEnabled(allReadable);
+    ui->actionUpload->setEnabled(allReadable && APPLICATION->capabilities().testFlag(Application::SupportsImgur));
     ui->actionCopy_Image->setEnabled(allReadable && selected.size() == 1);
     ui->actionCopy_File_s->setEnabled(allReadable);
     ui->actionDelete->setEnabled(allWritable);
@@ -395,6 +406,14 @@ void ScreenshotsPage::on_actionView_Folder_triggered() const
 
 void ScreenshotsPage::on_actionUpload_triggered()
 {
+    if (!APPLICATION->capabilities().testFlag(Application::SupportsImgur)) {
+        CustomMessageBox::selectable(this, tr("Imgur Upload Disabled"),
+                                     tr("Imgur upload is disabled because no Imgur client ID was set at build time."),
+                                     QMessageBox::Warning)
+            ->show();
+        return;
+    }
+
     auto selection = ui->listView->selectionModel()->selectedIndexes();
     if (selection.isEmpty()) {
         return;
