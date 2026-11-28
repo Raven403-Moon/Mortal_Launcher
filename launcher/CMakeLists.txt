@@ -164,6 +164,8 @@ set(LAUNCH_SOURCES
     launch/steps/QuitAfterGameStop.h
     launch/steps/PrintServers.cpp
     launch/steps/PrintServers.h
+    launch/LaunchPrepGate.cpp
+    launch/LaunchPrepGate.h
     launch/LaunchStep.cpp
     launch/LaunchStep.h
     launch/LaunchTask.cpp

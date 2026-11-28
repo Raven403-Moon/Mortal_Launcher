@@ -32,6 +32,7 @@ build
 install
 /install-*
 /dist/
+/dist_*/
 MortalLauncher-Setup.exe
 MortalLauncher-Portable.zip
 

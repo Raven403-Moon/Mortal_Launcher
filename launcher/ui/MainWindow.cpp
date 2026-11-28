@@ -408,7 +408,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
 
     // load the news
     {
-        m_newsChecker->reloadNews();
+        if (!BuildConfig.NEWS_RSS_URL.isEmpty()) {
+            m_newsChecker->reloadNews();
+        }
         updateNewsLabel();
     }
 
@@ -802,6 +804,12 @@ bool MainWindow::eventFilter(QObject* obj, QEvent* ev)
 
 void MainWindow::updateNewsLabel()
 {
+    if (BuildConfig.NEWS_RSS_URL.isEmpty()) {
+        newsLabel->setText(tr("Mortal Launcher Multi-Session Ready | Right-click an instance for Multi-Launch"));
+        newsLabel->setEnabled(false);
+        ui->actionMoreNews->setVisible(false);
+        return;
+    }
     if (m_newsChecker->isLoadingNews()) {
         newsLabel->setText(tr("Loading news..."));
         newsLabel->setEnabled(false);
@@ -1624,7 +1632,8 @@ void MainWindow::on_actionMultiLaunchInstance_triggered()
     MultiLaunchDialog dlg(m_selectedInstance, this);
     if (dlg.exec() == QDialog::Accepted) {
         APPLICATION->launchMultiple(m_selectedInstance, dlg.selectedAccounts(), dlg.copiesPerAccount(), dlg.selectedLaunchMode(),
-                                    dlg.staggerDelayMs(), nullptr, dlg.offlineName(), dlg.autoNumberOfflineNames());
+                                    dlg.staggerDelayMs(), nullptr, dlg.offlineName(), dlg.autoNumberOfflineNames(),
+                                    dlg.windowSizeOverride());
     }
 }
 
@@ -1768,7 +1777,7 @@ void MainWindow::selectionBad()
     setInstanceActionsEnabled(false);
     updateLaunchButton();
     renameButton->setText(tr("Rename Instance"));
-    updateInstanceToolIcon("grass");
+    updateInstanceToolIcon("mortal");
 
     // ...and then see if we can enable the previously selected instance
     setSelectedInstanceById(APPLICATION->settings()->get("SelectedInstance").toString());

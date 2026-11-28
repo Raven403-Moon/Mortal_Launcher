@@ -35,7 +35,10 @@
 
 #include "AutoInstallJava.h"
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QThread>
+#include <QUuid>
 #include <memory>
 
 #include "Application.h"
@@ -56,14 +59,95 @@
 #include "net/Mode.h"
 #include "tasks/SequentialTask.h"
 
+namespace {
+bool hasNonEmptyFile(const QString& path)
+{
+    QFileInfo info(path);
+    return info.exists() && info.isFile() && info.size() > 0;
+}
+
+bool hasJvmCfgUnder(const QString& libRoot)
+{
+    QDir dir(libRoot);
+    if (!dir.exists()) {
+        return false;
+    }
+    if (hasNonEmptyFile(dir.filePath("jvm.cfg"))) {
+        return true;
+    }
+    const auto subdirs = dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const auto& sub : subdirs) {
+        if (hasNonEmptyFile(FS::PathCombine(sub.absoluteFilePath(), "jvm.cfg"))) {
+            return true;
+        }
+    }
+    return false;
+}
+}  // namespace
+
 AutoInstallJava::AutoInstallJava(LaunchTask* parent)
     : LaunchStep(parent), m_instance(m_parent->instance()), m_supported_arch(SysInfo::getSupportedJavaArchitecture()) {};
+
+bool AutoInstallJava::isJavaRuntimeComplete(const QString& runtimeRoot)
+{
+    if (runtimeRoot.isEmpty() || !QDir(runtimeRoot).exists()) {
+        return false;
+    }
+    if (QFileInfo::exists(FS::PathCombine(runtimeRoot, ".mortal_downloading"))) {
+        return false;
+    }
+
+    auto hasExecUnder = [](const QString& baseRoot) {
+        return hasNonEmptyFile(FS::PathCombine(baseRoot, "bin", JavaUtils::javaExecutable));
+    };
+
+    QString jreBase = runtimeRoot;
+    if (!hasExecUnder(jreBase)) {
+#ifdef Q_OS_MACOS
+        const QString bundleHome = FS::PathCombine(runtimeRoot, "jre.bundle", "Contents", "Home");
+        const QString contentsHome = FS::PathCombine(runtimeRoot, "Contents", "Home");
+        if (hasExecUnder(bundleHome)) {
+            jreBase = bundleHome;
+        } else if (hasExecUnder(contentsHome)) {
+            jreBase = contentsHome;
+        } else {
+            return false;
+        }
+#else
+        return false;
+#endif
+    }
+
+    if (QFileInfo::exists(FS::PathCombine(runtimeRoot, ".mortal_complete"))) {
+        return true;
+    }
+
+    const QString libDir = FS::PathCombine(jreBase, "lib");
+    const QString jreLibDir = FS::PathCombine(jreBase, "jre", "lib");
+    if (QDir(libDir).exists() || QDir(jreLibDir).exists()) {
+        return hasJvmCfgUnder(libDir) || hasJvmCfgUnder(jreLibDir);
+    }
+
+    return QFileInfo::exists(FS::PathCombine(jreBase, "release"));
+}
 
 void AutoInstallJava::executeTask()
 {
     auto settings = m_instance->settings();
-    if (!APPLICATION->settings()->get("AutomaticJavaSwitch").toBool() ||
-        (settings->get("OverrideJavaLocation").toBool() && QFileInfo::exists(settings->get("JavaPath").toString()))) {
+    const QString configuredJavaPath = settings->get("JavaPath").toString();
+    bool hasValidConfiguredJava = false;
+    if (settings->get("OverrideJavaLocation").toBool() && QFileInfo::exists(configuredJavaPath)) {
+        const QString managedJavaRoot = QDir(APPLICATION->javaPath()).absolutePath();
+        const QString configuredAbs = QFileInfo(configuredJavaPath).absoluteFilePath();
+        if (configuredAbs.startsWith(managedJavaRoot + '/', Qt::CaseInsensitive) ||
+            configuredAbs.startsWith(managedJavaRoot + '\\', Qt::CaseInsensitive)) {
+            const QString candidateRoot = QFileInfo(configuredJavaPath).dir().absoluteFilePath("..");
+            hasValidConfiguredJava = isJavaRuntimeComplete(QDir::cleanPath(candidateRoot));
+        } else {
+            hasValidConfiguredJava = true;
+        }
+    }
+    if (!APPLICATION->settings()->get("AutomaticJavaSwitch").toBool() || hasValidConfiguredJava) {
         emitSucceeded();
         return;
     }
@@ -109,11 +193,14 @@ void AutoInstallJava::executeTask()
         return;
     }
     QDir javaDir(APPLICATION->javaPath());
-    auto relativeBinary = FS::PathCombine(wantedJavaName, "bin", JavaUtils::javaExecutable);
-    auto wantedJavaPath = javaDir.absoluteFilePath(relativeBinary);
-    if (QFileInfo::exists(wantedJavaPath)) {
+    const QString runtimeRoot = javaDir.absoluteFilePath(wantedJavaName);
+    if (isJavaRuntimeComplete(runtimeRoot)) {
         setJavaPathFromPartial();
         return;
+    }
+    if (QDir(runtimeRoot).exists()) {
+        emit logLine(tr("Incomplete or partial Java runtime detected at \"%1\"; re-downloading cleanly.").arg(runtimeRoot),
+                     MessageLevel::Warning);
     }
     auto versionList = APPLICATION->metadataIndex()->get("net.minecraft.java");
     m_current_task = versionList->getLoadTask();
@@ -144,15 +231,13 @@ void AutoInstallJava::setJavaPathFromPartial()
     auto packProfile = m_instance->getPackProfile();
     auto javaName = packProfile->getProfile()->getCompatibleJavaName();
     QDir javaDir(APPLICATION->javaPath());
-    // just checking if the executable is there should suffice
-    // but if needed this can be achieved through refreshing the javalist
-    // and retrieving the path that contains the java name
+    const QString runtimeRoot = javaDir.absoluteFilePath(javaName);
     auto relativeBinary = FS::PathCombine(javaName, "bin", JavaUtils::javaExecutable);
     auto finalPath = javaDir.absoluteFilePath(relativeBinary);
-    if (QFileInfo::exists(finalPath)) {
+    if (isJavaRuntimeComplete(runtimeRoot) && QFileInfo::exists(finalPath)) {
         setJavaPath(finalPath);
     } else {
-        emit logLine(tr("No compatible Java version was found (the binary file does not exist). Using the default one."),
+        emit logLine(tr("No compatible Java version was found (runtime files incomplete). Using the default one."),
                      MessageLevel::Warning);
         emitSucceeded();
     }
@@ -165,33 +250,82 @@ void AutoInstallJava::downloadJava(Meta::Version::Ptr version, QString javaName)
     for (auto java : runtimes) {
         if (java->runtimeOS == m_supported_arch && java->name() == javaName) {
             QDir javaDir(APPLICATION->javaPath());
-            auto final_path = javaDir.absoluteFilePath(java->m_name);
-            auto deletePath = [final_path] { FS::deletePath(final_path); };
+            FS::ensureFolderPathExists(javaDir.absolutePath());
+            const QString final_path = javaDir.absoluteFilePath(java->m_name);
+            const QString staging_path =
+                javaDir.absoluteFilePath(QString(".staging-%1-%2").arg(java->m_name, QUuid::createUuid().toString(QUuid::Id128)));
+            auto cleanupStaging = [staging_path] { FS::deletePath(staging_path); };
+
+            if (isJavaRuntimeComplete(final_path)) {
+                setJavaPathFromPartial();
+                return;
+            }
+
             switch (java->downloadType) {
                 case Java::DownloadType::Manifest:
-                    m_current_task = makeShared<Java::ManifestDownloadTask>(java->url, final_path, java->checksumType, java->checksumHash);
+                    m_current_task =
+                        makeShared<Java::ManifestDownloadTask>(java->url, staging_path, java->checksumType, java->checksumHash);
                     break;
                 case Java::DownloadType::Archive:
-                    m_current_task = makeShared<Java::ArchiveDownloadTask>(java->url, final_path, java->checksumType, java->checksumHash);
+                    m_current_task = makeShared<Java::ArchiveDownloadTask>(java->url, staging_path, java->checksumType, java->checksumHash);
                     break;
                 case Java::DownloadType::Unknown:
-                    deletePath();
+                    cleanupStaging();
                     emitFailed(tr("Could not determine Java download type!"));
                     return;
             }
 #if defined(Q_OS_MACOS)
             auto seq = makeShared<SequentialTask>(tr("Install Java"));
             seq->addTask(m_current_task);
-            seq->addTask(makeShared<Java::SymlinkTask>(final_path));
+            seq->addTask(makeShared<Java::SymlinkTask>(staging_path));
             m_current_task = seq;
 #endif
-            connect(m_current_task.get(), &Task::failed, this, [this, deletePath](QString reason) {
-                deletePath();
-                emitFailed(reason);
+            connect(m_current_task.get(), &Task::failed, this, [this, cleanupStaging](QString reason) {
+                cleanupStaging();
+                auto packProfile = m_instance->getPackProfile();
+                const auto majorJavaVersions = packProfile->getProfile()->getCompatibleJavaMajors();
+                if (m_majorJavaVersionIndex < majorJavaVersions.length()) {
+                    emit logLine(tr("Java download failed (%1), trying next compatible Java version...").arg(reason), MessageLevel::Warning);
+                    tryNextMajorJava();
+                } else {
+                    emitFailed(reason);
+                }
             });
-            connect(m_current_task.get(), &Task::aborted, this, deletePath);
-            connect(m_current_task.get(), &Task::succeeded, this, &AutoInstallJava::setJavaPathFromPartial);
-            connect(m_current_task.get(), &Task::failed, this, &AutoInstallJava::tryNextMajorJava);
+            connect(m_current_task.get(), &Task::aborted, this, cleanupStaging);
+            connect(m_current_task.get(), &Task::succeeded, this, [this, final_path, staging_path, cleanupStaging] {
+                if (isJavaRuntimeComplete(final_path)) {
+                    cleanupStaging();
+                    setJavaPathFromPartial();
+                    return;
+                }
+                if (!isJavaRuntimeComplete(staging_path)) {
+                    cleanupStaging();
+                    emitFailed(tr("Downloaded Java runtime in \"%1\" is missing required files (such as lib/jvm.cfg).").arg(final_path));
+                    return;
+                }
+                {
+                    QFile marker(FS::PathCombine(staging_path, ".mortal_complete"));
+                    if (marker.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                        marker.write("ok\n");
+                        marker.close();
+                    }
+                }
+                if (QDir(final_path).exists()) {
+                    FS::deletePath(final_path);
+                }
+                if (!QDir().rename(staging_path, final_path)) {
+                    QThread::msleep(100);
+                    if (!QDir().rename(staging_path, final_path)) {
+                        if (!FS::copy(staging_path, final_path)()) {
+                            cleanupStaging();
+                            emitFailed(tr("Failed to finalize Java runtime directory \"%1\".").arg(final_path));
+                            return;
+                        }
+                        cleanupStaging();
+                    }
+                }
+                setJavaPathFromPartial();
+            });
             connect(m_current_task.get(), &Task::progress, this, &AutoInstallJava::setProgress);
             connect(m_current_task.get(), &Task::stepProgress, this, &AutoInstallJava::propagateStepProgress);
             connect(m_current_task.get(), &Task::status, this, &AutoInstallJava::setStatus);

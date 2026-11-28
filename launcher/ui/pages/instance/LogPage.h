@@ -35,7 +35,10 @@
 
 #pragma once
 
+#include <QFrame>
 #include <QIdentityProxyModel>
+#include <QList>
+#include <QPointer>
 #include <QWidget>
 
 #include "BaseInstance.h"
@@ -45,9 +48,14 @@
 namespace Ui {
 class LogPage;
 }
+class LogView;
+class QLabel;
 class QPushButton;
+class QSplitter;
+class QStackedWidget;
 class QTabBar;
 class QTextCharFormat;
+class QToolButton;
 
 class LogFormatProxyModel : public QIdentityProxyModel {
    public:
@@ -61,10 +69,55 @@ class LogFormatProxyModel : public QIdentityProxyModel {
     QFont m_font;
 };
 
+class SessionLogPane : public QFrame {
+    Q_OBJECT
+
+   public:
+    explicit SessionLogPane(LaunchTask* task, const QFont& font, QWidget* parent = nullptr);
+
+    LaunchTask* task() const { return m_task.data(); }
+    LogView* logView() const { return m_logView; }
+
+    void setFont(const QFont& font);
+    void setFocused(bool focused);
+    void updateState();
+
+   signals:
+    void focusRequested(SessionLogPane* pane);
+    void expandRequested(LaunchTask* task);
+    void saveRequested(LaunchTask* task);
+    void killRequested(LaunchTask* task);
+    void closeRequested(LaunchTask* task);
+
+   protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
+   private:
+    void updateStyle();
+
+    QPointer<LaunchTask> m_task;
+    shared_qobject_ptr<LogModel> m_model;
+    LogFormatProxyModel* m_proxy = nullptr;
+    QFrame* m_headerBar = nullptr;
+    QLabel* m_titleLabel = nullptr;
+    QLabel* m_statusLabel = nullptr;
+    QToolButton* m_focusBtn = nullptr;
+    QToolButton* m_saveBtn = nullptr;
+    QToolButton* m_killBtn = nullptr;
+    QToolButton* m_closeBtn = nullptr;
+    LogView* m_logView = nullptr;
+    bool m_focused = false;
+};
+
 class LogPage : public QWidget, public BasePage {
     Q_OBJECT
 
    public:
+    struct GridDimensions {
+        int rows = 1;
+        int cols = 1;
+    };
+
     explicit LogPage(BaseInstance* instance, QWidget* parent = 0);
     virtual ~LogPage();
     virtual QString displayName() const override { return tr("Minecraft Log"); }
@@ -75,10 +128,18 @@ class LogPage : public QWidget, public BasePage {
     virtual bool shouldDisplay() const override;
     void retranslate() override;
 
+    static GridDimensions computeSplitGrid(int paneCount);
+    bool isSplitViewActive() const;
+    void setSplitViewEnabled(bool enabled);
+    int paneCount() const { return m_panes.size(); }
+    QList<SessionLogPane*> panes() const { return m_panes; }
+    QStringList saveAllSessionLogs(const QString& targetDir) const;
+
    private slots:
     void on_btnPaste_clicked();
     void on_btnCopy_clicked();
     void on_btnClear_clicked();
+    void on_btnSaveLogs_clicked();
     void on_btnBottom_clicked();
 
     void on_trackLogCheckbox_clicked(bool checked);
@@ -104,7 +165,13 @@ class LogPage : public QWidget, public BasePage {
     void addSessionTab(LaunchTask* proc, bool selectTab);
     void updateSessionTab(int index);
     int findSessionTabIndex(LaunchTask* proc) const;
+    SessionLogPane* findPane(LaunchTask* proc) const;
+    void focusPane(SessionLogPane* pane);
+    void rebuildSplitGrid();
+    void saveSingleSessionLog(LaunchTask* proc);
+    LogView* activeLogView() const;
     void updateSessionBarVisibility();
+    void updateViewModeUi();
 
    private:
     Ui::LogPage* ui;
@@ -112,8 +179,16 @@ class LogPage : public QWidget, public BasePage {
     LaunchTask* m_process = nullptr;
 
     QTabBar* m_sessionTabs = nullptr;
+    QPushButton* m_viewModeBtn = nullptr;
     QPushButton* m_killSessionBtn = nullptr;
+    QStackedWidget* m_logStack = nullptr;
+    QWidget* m_splitContainer = nullptr;
+    QSplitter* m_rootSplit = nullptr;
+    QList<QSplitter*> m_rowSplits;
+    QList<SessionLogPane*> m_panes;
+    bool m_userToggledViewMode = false;
 
     LogFormatProxyModel* m_proxy;
+    QFont m_logFont;
     shared_qobject_ptr<LogModel> m_model;
 };

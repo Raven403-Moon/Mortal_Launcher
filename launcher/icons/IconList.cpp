@@ -455,8 +455,9 @@ QIcon IconList::getIcon(const QString& key) const
     if (iconIndex != -1)
         return m_icons[iconIndex].icon();
 
-    // Fallback for icons that don't exist.b
-    iconIndex = getIconIndex("grass");
+    iconIndex = getIconIndex("mortal");
+    if (iconIndex == -1)
+        iconIndex = getIconIndex("grass");
 
     if (iconIndex != -1)
         return m_icons[iconIndex].icon();
@@ -465,7 +466,11 @@ QIcon IconList::getIcon(const QString& key) const
 
 int IconList::getIconIndex(const QString& key) const
 {
-    auto iter = m_nameIndex.find(key == "default" ? "grass" : key);
+    QString lookup = key;
+    if (lookup == "default") {
+        lookup = m_nameIndex.contains("mortal") ? QStringLiteral("mortal") : QStringLiteral("grass");
+    }
+    auto iter = m_nameIndex.find(lookup);
     if (iter != m_nameIndex.end())
         return *iter;
 

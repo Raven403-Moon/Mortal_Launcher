@@ -150,12 +150,20 @@ MultiLaunchDialog::MultiLaunchDialog(BaseInstance* instance, QWidget* parent)
     m_autoNumberCheck->setChecked(true);
     optionsForm->addRow(QString(), m_autoNumberCheck);
 
+    m_windowSizeCombo = new QComboBox(optionsGroup);
+    m_windowSizeCombo->setObjectName(QStringLiteral("windowSizeCombo"));
+    m_windowSizeCombo->addItem(tr("Instance Default"), QSize());
+    m_windowSizeCombo->addItem(tr("Compact Multi (640x360)"), QSize(640, 360));
+    m_windowSizeCombo->addItem(tr("Classic (854x480)"), QSize(854, 480));
+    m_windowSizeCombo->addItem(tr("HD (1280x720)"), QSize(1280, 720));
+    optionsForm->addRow(tr("Window size:"), m_windowSizeCombo);
+
     m_delaySpin = new QSpinBox(optionsGroup);
     m_delaySpin->setRange(0, 5000);
-    m_delaySpin->setSingleStep(200);
-    m_delaySpin->setValue(800);
+    m_delaySpin->setSingleStep(100);
+    m_delaySpin->setValue(400);
     m_delaySpin->setSuffix(tr(" ms"));
-    m_delaySpin->setToolTip(tr("Delay between starting consecutive sessions to reduce auth/CPU spikes."));
+    m_delaySpin->setToolTip(tr("Delay between queuing consecutive sessions."));
     optionsForm->addRow(tr("Launch interval:"), m_delaySpin);
 
     mainLayout->addWidget(optionsGroup);
@@ -246,6 +254,11 @@ QString MultiLaunchDialog::offlineName() const
 bool MultiLaunchDialog::autoNumberOfflineNames() const
 {
     return m_autoNumberCheck->isChecked();
+}
+
+QSize MultiLaunchDialog::windowSizeOverride() const
+{
+    return m_windowSizeCombo ? m_windowSizeCombo->currentData().toSize() : QSize();
 }
 
 void MultiLaunchDialog::selectAllAccounts()

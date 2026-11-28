@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bezelGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#647e9e"/>
+      <stop offset="100%" stop-color="#1e2c44"/>
+    </linearGradient>
+    <linearGradient id="cyanRing" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#0e7490"/>
+    </linearGradient>
+    <linearGradient id="navyCore" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0f192e"/>
+      <stop offset="100%" stop-color="#070c18"/>
+    </linearGradient>
+    <linearGradient id="silverLeft" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f1f5f9"/>
+      <stop offset="100%" stop-color="#cbd5e1"/>
+    </linearGradient>
+    <linearGradient id="silverRight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#cbd5e1"/>
+      <stop offset="100%" stop-color="#94a3b8"/>
+    </linearGradient>
+  </defs>
+
+  <polygon points="175,44 849,44 980,175 980,849 849,980 175,980 44,849 44,175" fill="url(#bezelGrad)"/>
+  <polygon points="200,78 824,78 946,200 946,824 824,946 200,946 78,824 78,200" fill="url(#cyanRing)"/>
+  <polygon points="215,100 809,100 924,215 924,809 809,924 215,924 100,809 100,215" fill="url(#navyCore)"/>
+
+  <polygon points="222,746 222,304 308,256 308,746" fill="url(#silverLeft)"/>
+  <polygon points="308,256 344,286 344,712 308,746" fill="#64748b"/>
+
+  <polygon points="716,746 716,256 802,304 802,746" fill="url(#silverRight)"/>
+  <polygon points="680,286 716,256 716,746 680,712" fill="#475569"/>
+
+  <polygon points="308,256 512,484 512,594 308,384" fill="#38bdf8"/>
+  <polygon points="716,256 716,384 512,594 512,484" fill="#0284c7"/>
+
+  <polygon points="432,394 512,484 512,668 452,540" fill="#7dd3fc"/>
+  <polygon points="592,394 572,540 512,668 512,484" fill="#0ea5e9"/>
+
+  <polyline points="222,304 308,256 512,484 716,256 802,304" fill="none" stroke="#f1f5f9" stroke-width="6" stroke-linejoin="round"/>
+  <line x1="512" y1="484" x2="512" y2="668" stroke="#e0f2fe" stroke-width="6"/>
+</svg>

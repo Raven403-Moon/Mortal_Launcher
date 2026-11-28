@@ -69,3 +69,6 @@ ecm_add_test(MultiSession_test.cpp LINK_LIBRARIES Launcher_logic Qt${QT_VERSION_
 
 ecm_add_test(MultiLaunchDialog_test.cpp LINK_LIBRARIES Launcher_logic Qt${QT_VERSION_MAJOR}::Test Qt${QT_VERSION_MAJOR}::Widgets
     TEST_NAME MultiLaunchDialog)
+
+ecm_add_test(SplitLogHud_test.cpp LINK_LIBRARIES Launcher_logic Qt${QT_VERSION_MAJOR}::Test Qt${QT_VERSION_MAJOR}::Widgets
+    TEST_NAME SplitLogHud)

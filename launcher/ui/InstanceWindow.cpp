@@ -76,7 +76,7 @@ InstanceWindow::InstanceWindow(BaseInstance* instance, QWidget* parent) : QMainW
 
     // Add custom buttons to the page container layout.
     {
-        auto horizontalLayout = new QHBoxLayout(this);
+        auto horizontalLayout = new QHBoxLayout();
         horizontalLayout->setObjectName(QStringLiteral("horizontalLayout"));
         horizontalLayout->setContentsMargins(0, 0, 6, 6);
 
@@ -141,6 +141,10 @@ InstanceWindow::InstanceWindow(BaseInstance* instance, QWidget* parent) : QMainW
     // add ourself as the modpack page's instance window
     {
         static_cast<ManagedPackPage*>(m_container->getPage("managed_pack"))->setInstanceWindow(this);
+    }
+
+    if (m_instance->launchTasks().size() >= 2 && (width() < 1120 || height() < 700)) {
+        resize(qMax(width(), 1180), qMax(height(), 740));
     }
 
     show();
@@ -217,10 +221,13 @@ void InstanceWindow::instanceLaunchTaskChanged(LaunchTask* proc)
     m_proc = proc;
 }
 
-void InstanceWindow::onRunningSessionCountChanged(int)
+void InstanceWindow::onRunningSessionCountChanged(int count)
 {
     updateWindowTitleText();
     updateButtons();
+    if (count >= 2 && (width() < 1120 || height() < 700)) {
+        resize(qMax(width(), 1180), qMax(height(), 740));
+    }
     m_container->refreshContainer();
 }
 

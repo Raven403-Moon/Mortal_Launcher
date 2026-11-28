@@ -39,6 +39,7 @@
 #include <minecraft/mod/DataPackFolderModel.h>
 #include <QDir>
 #include <QProcess>
+#include <QSize>
 #include "BaseInstance.h"
 #include "minecraft/launch/MinecraftTarget.h"
 #include "minecraft/mod/Mod.h"
@@ -131,7 +132,8 @@ class MinecraftInstance : public BaseInstance {
     QString createLaunchScript(AuthSessionPtr session,
                                MinecraftTarget::Ptr targetToJoin,
                                const QString& gameDirOverride = QString(),
-                               const QString& sessionLabel = QString());
+                               const QString& sessionLabel = QString(),
+                               const QSize& windowSizeOverride = QSize());
     /// get arguments passed to java
     QStringList javaArguments();
     QString getLauncher();

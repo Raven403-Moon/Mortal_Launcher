@@ -55,6 +55,7 @@
 
 #include "BuildConfig.h"
 #include "JavaCommon.h"
+#include "launch/LaunchPrepGate.h"
 #include "launch/steps/TextPrint.h"
 #include "tasks/Task.h"
 #include "ui/dialogs/ChooseOfflineNameDialog.h"
@@ -378,7 +379,7 @@ void LaunchController::launchInstance()
     Q_ASSERT(m_instance != nullptr);
     Q_ASSERT(m_session.get() != nullptr);
 
-    if (!m_instance->reloadSettings()) {
+    if (m_instance->launchTasks().isEmpty() && !m_instance->reloadSettings()) {
         QMessageBox::critical(m_parentWidget, tr("Error!"), tr("Couldn't load the instance profile."));
         emitFailed(tr("Couldn't load the instance profile."));
         return;
@@ -390,10 +391,21 @@ void LaunchController::launchInstance()
         return;
     }
 
+    if (m_launcher->sessionIndex() > 0 && m_windowSizeOverride.isValid()) {
+        m_launcher->setOverrideWindowSize(m_windowSizeOverride);
+    }
+
     const auto* console = qobject_cast<InstanceWindow*>(m_parentWidget);
     const auto showConsole = m_instance->settings()->get("ShowConsole").toBool();
     if (!console && showConsole) {
-        APPLICATION->showInstanceWindow(m_instance);
+        APPLICATION->showInstanceWindow(m_instance, QStringLiteral("console"));
+    }
+    auto* prepGate = APPLICATION ? APPLICATION->launchPrepGate() : nullptr;
+    if (prepGate) {
+        m_launcher->prependStep(makeShared<LaunchPrepWaitStep>(m_launcher, prepGate));
+        LaunchTask* rawLauncher = m_launcher;
+        connect(m_launcher, &LaunchTask::readyForLaunch, prepGate, [prepGate, rawLauncher]() { prepGate->release(rawLauncher); });
+        connect(m_launcher, &LaunchTask::finished, prepGate, [prepGate, rawLauncher]() { prepGate->release(rawLauncher); });
     }
     connect(m_launcher, &LaunchTask::readyForLaunch, this, &LaunchController::readyForLaunch);
     connect(m_launcher, &LaunchTask::succeeded, this, &LaunchController::onSucceeded);

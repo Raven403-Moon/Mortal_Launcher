@@ -132,6 +132,16 @@
        </property>
       </widget>
      </item>
+     <item>
+      <widget class="QPushButton" name="btnSaveLogs">
+       <property name="toolTip">
+        <string>Save open session logs as log1.log, log2.log, ...</string>
+       </property>
+       <property name="text">
+        <string>Save log1..N</string>
+       </property>
+      </widget>
+     </item>
     </layout>
    </item>
    <item row="3" column="2">

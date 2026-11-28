@@ -216,6 +216,7 @@ class BaseInstance : public QObject {
     void addLaunchTask(std::unique_ptr<LaunchTask> task);
     void onLaunchSessionFinished(LaunchTask* task);
     bool removeFinishedLaunchTask(LaunchTask* task);
+    void clearFinishedLaunchTasks();
     int allocateSessionIndex();
 
     /*!

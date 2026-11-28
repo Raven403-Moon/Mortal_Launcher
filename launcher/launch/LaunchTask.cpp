@@ -39,12 +39,15 @@
 #include <assert.h>
 #include <QAnyStringView>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDebug>
 #include <QDir>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <variant>
 #include "FileSystem.h"
 #include "MessageLevel.h"
+#include "settings/Setting.h"
 #include "tasks/Task.h"
 
 void LaunchTask::init() {}
@@ -355,20 +358,84 @@ void LaunchTask::onLogLines(const QStringList& lines, MessageLevel defaultLevel)
 
 void LaunchTask::onLogLine(QString line, MessageLevel level)
 {
-    if (parseXmlLogs(line, level)) {
-        return;
+    if (!parseXmlLogs(line, level)) {
+        // censor private user info
+        line = censorPrivateInfo(line);
+
+        getLogModel()->append(level, line);
     }
 
-    // censor private user info
-    line = censorPrivateInfo(line);
+    scheduleAutoSaveLog();
+}
 
-    getLogModel()->append(level, line);
+QString LaunchTask::defaultSessionLogPath() const
+{
+    if (!m_instance) {
+        return QString();
+    }
+    const int idx = qMax(1, m_sessionIndex);
+    return FS::PathCombine(m_instance->instanceRoot(), "logs", QString("log%1.log").arg(idx));
+}
+
+bool LaunchTask::writeSessionLog(const QString& targetFilePath) const
+{
+    if (!m_logModel) {
+        return false;
+    }
+    const QString outPath = targetFilePath.isEmpty() ? defaultSessionLogPath() : targetFilePath;
+    if (outPath.isEmpty()) {
+        return false;
+    }
+    const QString dirPath = QFileInfo(outPath).absolutePath();
+    if (!FS::ensureFolderPathExists(dirPath)) {
+        return false;
+    }
+    QSaveFile file(outPath);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        return false;
+    }
+    const QString content = m_logModel->toPlainText();
+    file.write(content.toUtf8());
+    return file.commit();
+}
+
+void LaunchTask::scheduleAutoSaveLog()
+{
+    if (!m_instance || !m_instance->settings()) {
+        return;
+    }
+    auto setting = m_instance->settings()->getSetting("AutoSaveSessionLogs");
+    if (!setting || !setting->get().toBool()) {
+        return;
+    }
+    if (!m_autoSaveTimer) {
+        m_autoSaveTimer = new QTimer(this);
+        m_autoSaveTimer->setSingleShot(true);
+        m_autoSaveTimer->setInterval(1000);
+        connect(m_autoSaveTimer, &QTimer::timeout, this, &LaunchTask::flushAutoSaveLog);
+    }
+    if (!m_autoSaveTimer->isActive()) {
+        m_autoSaveTimer->start();
+    }
+}
+
+void LaunchTask::flushAutoSaveLog()
+{
+    if (!m_instance || !m_instance->settings()) {
+        return;
+    }
+    auto setting = m_instance->settings()->getSetting("AutoSaveSessionLogs");
+    if (!setting || !setting->get().toBool()) {
+        return;
+    }
+    writeSessionLog();
 }
 
 void LaunchTask::emitSucceeded()
 {
     state = LaunchTask::Finished;
     m_sessionActive = false;
+    flushAutoSaveLog();
     if (m_instance) {
         m_instance->onLaunchSessionFinished(this);
     }
@@ -380,6 +447,7 @@ void LaunchTask::emitFailed(QString reason)
 {
     state = LaunchTask::Failed;
     m_sessionActive = false;
+    flushAutoSaveLog();
     if (m_instance) {
         m_instance->setCrashed(true);
         m_instance->onLaunchSessionFinished(this);
@@ -392,6 +460,7 @@ void LaunchTask::emitAborted()
 {
     state = LaunchTask::Aborted;
     m_sessionActive = false;
+    flushAutoSaveLog();
     if (m_instance) {
         m_instance->onLaunchSessionFinished(this);
     }

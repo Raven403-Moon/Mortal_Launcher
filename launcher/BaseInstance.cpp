@@ -122,6 +122,9 @@ BaseInstance::BaseInstance(SettingsObject* globalSettings, std::unique_ptr<Setti
     m_settings->registerOverride(globalSettings->getSetting("AutoCloseConsole"), consoleSetting);
     m_settings->registerOverride(globalSettings->getSetting("ShowConsoleOnError"), consoleSetting);
     m_settings->registerOverride(globalSettings->getSetting("LogPrePostOutput"), consoleSetting);
+    if (auto autoSaveSetting = globalSettings->getSetting("AutoSaveSessionLogs")) {
+        m_settings->registerOverride(autoSaveSetting, consoleSetting);
+    }
 
     m_settings->registerPassthrough(globalSettings->getSetting("ConsoleMaxLines"), nullptr);
     m_settings->registerPassthrough(globalSettings->getSetting("ConsoleOverflowStop"), nullptr);
@@ -551,8 +554,18 @@ QList<LaunchTask*> BaseInstance::activeLaunchTasks() const
 
 int BaseInstance::allocateSessionIndex()
 {
-    if (runningSessionCount() == 0) {
+    if (m_launchTasks.empty()) {
         m_nextSessionSeq = 0;
+    } else {
+        int maxExisting = 0;
+        for (const auto& task : m_launchTasks) {
+            if (task) {
+                maxExisting = qMax(maxExisting, task->sessionIndex());
+            }
+        }
+        if (m_nextSessionSeq < maxExisting) {
+            m_nextSessionSeq = maxExisting;
+        }
     }
     return ++m_nextSessionSeq;
 }
@@ -563,8 +576,8 @@ void BaseInstance::addLaunchTask(std::unique_ptr<LaunchTask> task)
         return;
     }
 
-    // Keep finished history bounded while preserving all active sessions.
-    constexpr size_t maxFinishedHistory = 8;
+    // Keep finished history bounded while preserving all active sessions (up to 16 panes).
+    constexpr size_t maxFinishedHistory = 16;
     size_t inactiveCount = 0;
     for (const auto& existing : m_launchTasks) {
         if (existing && !existing->isSessionActive()) {
@@ -613,8 +626,32 @@ bool BaseInstance::removeFinishedLaunchTask(LaunchTask* task)
     }
     emit launchTaskRemoved(task);
     m_launchTasks.erase(it);
+    if (m_launchTasks.empty()) {
+        m_nextSessionSeq = 0;
+    }
     emit launchTaskChanged(getLaunchTask());
     return true;
+}
+
+void BaseInstance::clearFinishedLaunchTasks()
+{
+    bool removedAny = false;
+    for (auto it = m_launchTasks.begin(); it != m_launchTasks.end();) {
+        LaunchTask* ptr = it->get();
+        if (ptr && !ptr->isSessionActive()) {
+            emit launchTaskRemoved(ptr);
+            it = m_launchTasks.erase(it);
+            removedAny = true;
+        } else {
+            ++it;
+        }
+    }
+    if (m_launchTasks.empty()) {
+        m_nextSessionSeq = 0;
+    }
+    if (removedAny) {
+        emit launchTaskChanged(getLaunchTask());
+    }
 }
 
 void BaseInstance::updateRuntimeContext()

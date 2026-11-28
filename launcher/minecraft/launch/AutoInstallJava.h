@@ -48,6 +48,8 @@ class AutoInstallJava : public LaunchStep {
     explicit AutoInstallJava(LaunchTask* parent);
     ~AutoInstallJava() override = default;
 
+    static bool isJavaRuntimeComplete(const QString& runtimeRoot);
+
     void executeTask() override;
     bool canAbort() const override { return m_current_task ? m_current_task->canAbort() : false; }
     bool abort() override;

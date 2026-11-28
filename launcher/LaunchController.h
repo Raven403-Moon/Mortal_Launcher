@@ -35,6 +35,7 @@
 
 #pragma once
 #include <BaseInstance.h>
+#include <QPointer>
 #include <tools/BaseProfiler.h>
 
 #include "minecraft/auth/MinecraftAccount.h"
@@ -68,6 +69,8 @@ class LaunchController : public Task {
 
     void setAccountToUse(MinecraftAccountPtr accountToUse) { m_accountToUse = std::move(accountToUse); }
 
+    void setWindowSizeOverride(const QSize& size) { m_windowSizeOverride = size; }
+
     QString id() const { return m_instance->id(); }
 
     LaunchTask* launchTask() const { return m_launcher; }
@@ -97,10 +100,11 @@ class LaunchController : public Task {
     BaseProfilerFactory* m_profiler = nullptr;
     QString m_offlineName;
     BaseInstance* m_instance = nullptr;
-    QWidget* m_parentWidget = nullptr;
+    QPointer<QWidget> m_parentWidget;
     InstanceWindow* m_console = nullptr;
     MinecraftAccountPtr m_accountToUse = nullptr;
     AuthSessionPtr m_session = nullptr;
     LaunchTask* m_launcher = nullptr;
     MinecraftTarget::Ptr m_targetToJoin = nullptr;
+    QSize m_windowSizeOverride;
 };

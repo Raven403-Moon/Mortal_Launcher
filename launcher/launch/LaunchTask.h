@@ -39,6 +39,8 @@
 #include <QObjectPtr.h>
 #include <minecraft/MinecraftInstance.h>
 #include <QProcess>
+#include <QSize>
+#include <QTimer>
 #include "LaunchStep.h"
 #include "LogModel.h"
 #include "MessageLevel.h"
@@ -82,6 +84,12 @@ class LaunchTask : public Task {
     QString effectiveResourcesDir() const;
     QProcessEnvironment effectiveEnvironment() const;
     QProcessEnvironment effectiveLaunchEnvironment() const;
+
+    void setOverrideWindowSize(const QSize& size) { m_overrideWindowSize = size; }
+    QSize overrideWindowSize() const { return m_overrideWindowSize; }
+
+    QString defaultSessionLogPath() const;
+    bool writeSessionLog(const QString& targetFilePath = QString()) const;
 
     void setPid(qint64 pid) { m_pid = pid; }
 
@@ -136,6 +144,8 @@ class LaunchTask : public Task {
 
    private: /*methods */
     void finalizeSteps(bool successful, const QString& error);
+    void scheduleAutoSaveLog();
+    void flushAutoSaveLog();
 
    protected:
     bool parseXmlLogs(QString const& line, MessageLevel level);
@@ -157,4 +167,6 @@ class LaunchTask : public Task {
     bool m_sessionActive = true;
     QString m_effectiveGameRoot;
     QString m_effectiveNativePath;
+    QSize m_overrideWindowSize;
+    QTimer* m_autoSaveTimer = nullptr;
 };

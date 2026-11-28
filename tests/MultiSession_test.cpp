@@ -7,11 +7,14 @@
 #include <QTest>
 
 #include "FileSystem.h"
+#include "launch/LaunchPrepGate.h"
 #include "launch/LaunchStep.h"
 #include "launch/LaunchTask.h"
 #include "minecraft/MinecraftInstance.h"
+#include "minecraft/launch/AutoInstallJava.h"
 #include "minecraft/launch/PrepareSessionOverlay.h"
 #include "settings/INISettingsObject.h"
+#include "java/JavaUtils.h"
 
 namespace {
 
@@ -152,7 +155,11 @@ class MultiSessionTest : public QObject {
         QVERIFY(!inst.isRunning());
         QVERIFY(!inst.hasPrimarySessionActive());
 
-        // Sequence counter resets cleanly once all sessions have exited.
+        // Unique session indices are preserved while finished session panes remain open.
+        QCOMPARE(inst.allocateSessionIndex(), 4);
+
+        // Sequence counter resets cleanly once finished panes are cleared.
+        inst.clearFinishedLaunchTasks();
         QCOMPARE(inst.allocateSessionIndex(), 1);
 
         QVERIFY(runningSpy.count() >= 2);
@@ -267,6 +274,101 @@ class MultiSessionTest : public QObject {
         QCOMPARE(FS::read(masterSave), QByteArray("world-bytes"));
         QCOMPARE(FS::read(masterOptions), QByteArray("fov:70\n"));
         QCOMPARE(FS::read(masterConfig), QByteArray("enabled=true\n"));
+    }
+
+    void test_launchPrepGateSerialization()
+    {
+        LaunchPrepGate gate;
+        int activePrepCount = 0;
+        int maxConcurrentPrep = 0;
+        QList<int> order;
+
+        QList<QObject*> tokens;
+        for (int i = 1; i <= 8; ++i) {
+            auto* token = new QObject(this);
+            tokens.append(token);
+            gate.acquire(token, [i, token, &gate, &activePrepCount, &maxConcurrentPrep, &order]() {
+                activePrepCount++;
+                maxConcurrentPrep = qMax(maxConcurrentPrep, activePrepCount);
+                order.append(i);
+                QTimer::singleShot(10, token, [&gate, &activePrepCount, token]() {
+                    activePrepCount--;
+                    gate.release(token);
+                });
+            });
+        }
+
+        QTRY_COMPARE_WITH_TIMEOUT(order.size(), 8, 5000);
+        QCOMPARE(maxConcurrentPrep, 1);
+        QCOMPARE(order, (QList<int>{ 1, 2, 3, 4, 5, 6, 7, 8 }));
+        QTRY_VERIFY_WITH_TIMEOUT(gate.activeToken() == nullptr, 2000);
+        QCOMPARE(gate.waitingCount(), 0);
+    }
+
+    void test_javaRuntimeCompletenessCheck()
+    {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+
+        const QString emptyDir = FS::PathCombine(tempDir.path(), "empty_jre");
+        QVERIFY(!AutoInstallJava::isJavaRuntimeComplete(emptyDir));
+        QVERIFY(FS::ensureFolderPathExists(emptyDir));
+        QVERIFY(!AutoInstallJava::isJavaRuntimeComplete(emptyDir));
+
+        // Reproduces 27% ManifestDownloadTask partial state: bin/javaw.exe exists before lib/jvm.cfg.
+        const QString partialDir = FS::PathCombine(tempDir.path(), "partial_jre");
+        const QString partialExe = FS::PathCombine(partialDir, "bin", JavaUtils::javaExecutable);
+        QVERIFY(FS::ensureFolderPathExists(FS::PathCombine(partialDir, "bin")));
+        FS::write(partialExe, QByteArray("stub-exe"));
+        QVERIFY(!AutoInstallJava::isJavaRuntimeComplete(partialDir));
+
+        // Empty lib folder without jvm.cfg must still fail completeness check.
+        QVERIFY(FS::ensureFolderPathExists(FS::PathCombine(partialDir, "lib")));
+        QVERIFY(!AutoInstallJava::isJavaRuntimeComplete(partialDir));
+
+        // Adding non-empty lib/jvm.cfg satisfies completeness.
+        const QString jvmCfg = FS::PathCombine(partialDir, "lib", "jvm.cfg");
+        FS::write(jvmCfg, QByteArray("-server KNOWN\n"));
+        QVERIFY(AutoInstallJava::isJavaRuntimeComplete(partialDir));
+
+        // Active downloading marker forces incomplete even if files are present.
+        const QString downloadingMarker = FS::PathCombine(partialDir, ".mortal_downloading");
+        FS::write(downloadingMarker, QByteArray("in-progress"));
+        QVERIFY(!AutoInstallJava::isJavaRuntimeComplete(partialDir));
+        QFile::remove(downloadingMarker);
+        QVERIFY(AutoInstallJava::isJavaRuntimeComplete(partialDir));
+    }
+
+    void test_sessionLogNumberedFileSaving()
+    {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+
+        auto globalSettings = createTestGlobalSettings(FS::PathCombine(tempDir.path(), "global.cfg"));
+        globalSettings->registerSetting("AutoSaveSessionLogs", true);
+
+        const QString instRoot = FS::PathCombine(tempDir.path(), "inst_logs");
+        QVERIFY(FS::ensureFolderPathExists(instRoot));
+        auto instSettings = std::make_unique<INISettingsObject>(FS::PathCombine(instRoot, "instance.cfg"));
+        MinecraftInstance inst(globalSettings.get(), std::move(instSettings), instRoot);
+
+        for (int s = 1; s <= 4; ++s) {
+            auto task = LaunchTask::create(&inst);
+            task->setSessionMetadata(QString("s%1").arg(s), s, QString("Player_%1").arg(s), s > 1, instRoot, QString());
+            auto step = makeShared<PauseLaunchStep>(task.get());
+            task->appendStep(step);
+            LaunchTask* raw = task.get();
+            inst.addLaunchTask(std::move(task));
+            raw->start();
+            raw->onLogLine(QString("Session %1 booted").arg(s), MessageLevel::Launcher);
+            step->complete();
+
+            const QString expectedPath = FS::PathCombine(instRoot, "logs", QString("log%1.log").arg(s));
+            QCOMPARE(raw->defaultSessionLogPath(), expectedPath);
+            QVERIFY(QFileInfo::exists(expectedPath));
+            const QString content = QString::fromUtf8(FS::read(expectedPath));
+            QVERIFY(content.contains(QString("Session %1 booted").arg(s)));
+        }
     }
 };
 

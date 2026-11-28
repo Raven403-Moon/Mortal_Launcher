@@ -839,7 +839,8 @@ QStringList MinecraftInstance::processMinecraftArgs(AuthSessionPtr session,
 QString MinecraftInstance::createLaunchScript(AuthSessionPtr session,
                                               MinecraftTarget::Ptr targetToJoin,
                                               const QString& gameDirOverride,
-                                              const QString& sessionLabel)
+                                              const QString& sessionLabel,
+                                              const QSize& windowSizeOverride)
 {
     QString launchScript;
 
@@ -876,7 +877,9 @@ QString MinecraftInstance::createLaunchScript(AuthSessionPtr session,
     // window size, title and state, legacy
     {
         QString windowParams;
-        if (settings()->get("LaunchMaximized").toBool()) {
+        if (windowSizeOverride.isValid()) {
+            windowParams = QString("%1x%2").arg(windowSizeOverride.width()).arg(windowSizeOverride.height());
+        } else if (settings()->get("LaunchMaximized").toBool()) {
             // FIXME doesn't support maximisation
             if (!isLegacy()) {
                 auto screen = QGuiApplication::primaryScreen();

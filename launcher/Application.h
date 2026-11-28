@@ -46,6 +46,7 @@
 #include <QFlag>
 #include <QIcon>
 #include <QMutex>
+#include <QSize>
 #include <QUrl>
 
 #include "QObjectPtr.h"
@@ -53,6 +54,7 @@
 #include "minecraft/auth/MinecraftAccount.h"
 
 class LaunchController;
+class LaunchPrepGate;
 class LaunchTask;
 class LocalPeer;
 class InstanceWindow;
@@ -193,6 +195,8 @@ class Application : public QApplication {
     MainWindow* showMainWindow(bool minimized = false);
     ViewLogWindow* showLogWindow();
 
+    LaunchPrepGate* launchPrepGate();
+
     void updateIsRunning(bool running);
     bool updatesAreAllowed();
 
@@ -220,15 +224,17 @@ class Application : public QApplication {
                 LaunchMode mode = LaunchMode::Normal,
                 std::shared_ptr<MinecraftTarget> targetToJoin = nullptr,
                 shared_qobject_ptr<MinecraftAccount> accountToUse = nullptr,
-                const QString& offlineName = QString());
+                const QString& offlineName = QString(),
+                const QSize& windowSizeOverride = QSize());
     bool launchMultiple(BaseInstance* instance,
                         const QList<shared_qobject_ptr<MinecraftAccount>>& accounts,
                         int copiesPerAccount = 1,
                         LaunchMode mode = LaunchMode::Normal,
-                        int staggerDelayMs = 800,
+                        int staggerDelayMs = 400,
                         std::shared_ptr<MinecraftTarget> targetToJoin = nullptr,
                         const QString& offlineName = QString(),
-                        bool autoNumberOfflineNames = true);
+                        bool autoNumberOfflineNames = true,
+                        const QSize& windowSizeOverride = QSize());
     bool kill(BaseInstance* instance);
     bool killSession(BaseInstance* instance, LaunchTask* task);
     void closeCurrentWindow();
@@ -298,6 +304,7 @@ class Application : public QApplication {
     mutable QMutex m_instanceExtrasMutex;
 
     // main state variables
+    std::unique_ptr<LaunchPrepGate> m_launchPrepGate;
     size_t m_openWindows = 0;
     size_t m_runningInstances = 0;
     bool m_updateRunning = false;

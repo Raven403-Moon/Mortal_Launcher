@@ -24,6 +24,7 @@ class MultiLaunchDialogTest : public QObject {
         auto* offlineEdit = dlg.findChild<QLineEdit*>("offlineNameEdit");
         auto* autoNumber = dlg.findChild<QCheckBox*>("autoNumberCheck");
         auto* accountList = dlg.findChild<QListWidget*>("accountList");
+        auto* windowSizeCombo = dlg.findChild<QComboBox*>("windowSizeCombo");
 
         QVERIFY(slider != nullptr);
         QVERIFY(spin != nullptr);
@@ -31,6 +32,13 @@ class MultiLaunchDialogTest : public QObject {
         QVERIFY(offlineEdit != nullptr);
         QVERIFY(autoNumber != nullptr);
         QVERIFY(accountList != nullptr);
+        QVERIFY(windowSizeCombo != nullptr);
+        QVERIFY(!dlg.windowSizeOverride().isValid());
+
+        const int compactIdx = windowSizeCombo->findData(QSize(640, 360));
+        QVERIFY(compactIdx >= 0);
+        windowSizeCombo->setCurrentIndex(compactIdx);
+        QCOMPARE(dlg.windowSizeOverride(), QSize(640, 360));
 
         QCOMPARE(slider->minimum(), 1);
         QCOMPARE(slider->maximum(), 16);

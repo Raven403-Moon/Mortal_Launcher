@@ -42,6 +42,7 @@
 
 #include "Application.h"
 #include "BuildConfig.h"
+#include "launch/LaunchPrepGate.h"
 
 #include "DataMigrationTask.h"
 #include "java/JavaInstallList.h"
@@ -717,15 +718,16 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         m_settings->registerSetting("UseSystemLocale", false);
 
         // Console
-        m_settings->registerSetting("ShowConsole", false);
+        m_settings->registerSetting("ShowConsole", true);
         m_settings->registerSetting("AutoCloseConsole", false);
         m_settings->registerSetting("ShowConsoleOnError", true);
         m_settings->registerSetting("LogPrePostOutput", true);
+        m_settings->registerSetting("AutoSaveSessionLogs", true);
 
         // Window Size
         m_settings->registerSetting({ "LaunchMaximized", "MCWindowMaximize" }, false);
-        m_settings->registerSetting({ "MinecraftWinWidth", "MCWindowWidth" }, 854);
-        m_settings->registerSetting({ "MinecraftWinHeight", "MCWindowHeight" }, 480);
+        m_settings->registerSetting({ "MinecraftWinWidth", "MCWindowWidth" }, 1280);
+        m_settings->registerSetting({ "MinecraftWinHeight", "MCWindowHeight" }, 720);
 
         // Proxy Settings
         m_settings->registerSetting("ProxyType", "None");
@@ -1504,6 +1506,14 @@ QIcon Application::logo()
     return QIcon(":/" + BuildConfig.LAUNCHER_SVGFILENAME);
 }
 
+LaunchPrepGate* Application::launchPrepGate()
+{
+    if (!m_launchPrepGate) {
+        m_launchPrepGate = std::make_unique<LaunchPrepGate>(this);
+    }
+    return m_launchPrepGate.get();
+}
+
 bool Application::openJsonEditor(const QString& filename)
 {
     const QString file = QDir::current().absoluteFilePath(filename);
@@ -1519,7 +1529,8 @@ bool Application::launch(BaseInstance* instance,
                          LaunchMode mode,
                          MinecraftTarget::Ptr targetToJoin,
                          MinecraftAccountPtr accountToUse,
-                         const QString& offlineName)
+                         const QString& offlineName,
+                         const QSize& windowSizeOverride)
 {
     if (!instance) {
         return false;
@@ -1528,9 +1539,15 @@ bool Application::launch(BaseInstance* instance,
         qDebug() << "Cannot launch instances while an update is running. Please try again when updates are completed.";
     } else if (instance->canLaunch()) {
         InstanceWindow* window = nullptr;
+        bool hasControllers = false;
         {
             QMutexLocker locker(&m_instanceExtrasMutex);
-            window = m_instanceExtras[instance->id()].window;
+            auto& extras = m_instanceExtras[instance->id()];
+            window = extras.window;
+            hasControllers = !extras.controllers.empty();
+        }
+        if (!hasControllers && !instance->isRunning()) {
+            instance->clearFinishedLaunchTasks();
         }
         if (window) {
             if (!window->saveAll()) {
@@ -1546,6 +1563,7 @@ bool Application::launch(BaseInstance* instance,
         controller->setTargetToJoin(targetToJoin);
         controller->setAccountToUse(accountToUse);
         controller->setOfflineName(offlineName);
+        controller->setWindowSizeOverride(windowSizeOverride);
         if (window) {
             controller->setParentWidget(window);
         } else if (m_mainWindow) {
@@ -1578,10 +1596,19 @@ bool Application::launchMultiple(BaseInstance* instance,
                                  int staggerDelayMs,
                                  MinecraftTarget::Ptr targetToJoin,
                                  const QString& offlineName,
-                                 bool autoNumberOfflineNames)
+                                 bool autoNumberOfflineNames,
+                                 const QSize& windowSizeOverride)
 {
     if (!instance || !instance->canLaunch() || m_updateRunning || copiesPerAccount <= 0) {
         return false;
+    }
+
+    {
+        QMutexLocker locker(&m_instanceExtrasMutex);
+        const bool hasControllers = !m_instanceExtras[instance->id()].controllers.empty();
+        if (!hasControllers && !instance->isRunning()) {
+            instance->clearFinishedLaunchTasks();
+        }
     }
 
     struct LaunchQueueItem {
@@ -1626,6 +1653,10 @@ bool Application::launchMultiple(BaseInstance* instance,
         return false;
     }
 
+    if (launchQueue.size() > 1) {
+        showInstanceWindow(instance, QStringLiteral("console"));
+    }
+
     QHash<QString, int> baseNameSeq;
     const QString instId = instance->id();
     bool firstStarted = true;
@@ -1645,11 +1676,11 @@ bool Application::launchMultiple(BaseInstance* instance,
 
         const auto acc = item.account;
         if (i == 0 || staggerDelayMs <= 0) {
-            firstStarted &= launch(instance, mode, targetToJoin, acc, resolvedName);
+            firstStarted &= launch(instance, mode, targetToJoin, acc, resolvedName, windowSizeOverride);
         } else {
-            QTimer::singleShot(i * staggerDelayMs, this, [this, instId, mode, targetToJoin, acc, resolvedName] {
+            QTimer::singleShot(i * staggerDelayMs, this, [this, instId, mode, targetToJoin, acc, resolvedName, windowSizeOverride] {
                 if (auto* targetInst = instances() ? instances()->getInstanceById(instId) : nullptr) {
-                    launch(targetInst, mode, targetToJoin, acc, resolvedName);
+                    launch(targetInst, mode, targetToJoin, acc, resolvedName, windowSizeOverride);
                 }
             });
         }

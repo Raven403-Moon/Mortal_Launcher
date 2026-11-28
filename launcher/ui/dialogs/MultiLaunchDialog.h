@@ -4,6 +4,7 @@
 
 #include <QDialog>
 #include <QList>
+#include <QSize>
 
 #include "LaunchMode.h"
 #include "minecraft/auth/MinecraftAccount.h"
@@ -31,6 +32,7 @@ class MultiLaunchDialog : public QDialog {
     int staggerDelayMs() const;
     QString offlineName() const;
     bool autoNumberOfflineNames() const;
+    QSize windowSizeOverride() const;
 
    private slots:
     void selectAllAccounts();
@@ -49,6 +51,7 @@ class MultiLaunchDialog : public QDialog {
     QComboBox* m_modeCombo = nullptr;
     QLineEdit* m_offlineNameEdit = nullptr;
     QCheckBox* m_autoNumberCheck = nullptr;
+    QComboBox* m_windowSizeCombo = nullptr;
     QSpinBox* m_delaySpin = nullptr;
     QLabel* m_summaryLabel = nullptr;
     QPushButton* m_launchBtn = nullptr;
