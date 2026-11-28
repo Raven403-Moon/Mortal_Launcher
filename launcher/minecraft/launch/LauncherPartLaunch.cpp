@@ -95,6 +95,15 @@ void LauncherPartLaunch::executeTask()
     m_launchScript = instance->createLaunchScript(m_session, m_targetToJoin, m_parent->effectiveGameRoot(), m_parent->sessionLabel(),
                                                   m_parent->overrideWindowSize());
     QStringList args = instance->javaArguments(m_parent ? m_parent->overrideMaxMemMiB() : 0);
+    QString proxyHost;
+    quint16 proxyPort = 0;
+    QString proxyDisplay;
+    if (m_parent && m_parent->effectiveProxyEndpoint(proxyHost, proxyPort, &proxyDisplay)) {
+        args << QStringLiteral("-DsocksProxyHost=") + proxyHost;
+        args << QStringLiteral("-DsocksProxyPort=") + QString::number(proxyPort);
+        args << QStringLiteral("-DsocksProxyVersion=5");
+        emit logLine(QStringLiteral("Using session SOCKS5 proxy: ") + proxyDisplay, MessageLevel::Launcher);
+    }
     QString allArgs = args.join(" ");
     emit logLine("Java arguments:\n  " + m_parent->censorPrivateInfo(allArgs) + "\n", MessageLevel::Launcher);
 

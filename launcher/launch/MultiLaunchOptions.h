@@ -14,8 +14,14 @@
 
 class AccountList;
 
+struct SavedServerEntry {
+    QString name;
+    QString address;
+};
+
 struct MultiLaunchOptions {
     static constexpr int kMaxAutoRestartAttempts = 3;
+    static constexpr int kDefaultProxyConnectWindowSec = 25;
 
     QList<MinecraftAccountPtr> accounts;
     int copiesPerAccount = 1;
@@ -30,8 +36,15 @@ struct MultiLaunchOptions {
     bool isolateSaves = false;
     bool autoTileWindows = false;
     bool autoRestartOnCrash = false;
+    bool useCustomProxies = false;
+    QString customProxiesText;
+    bool sortProxiesByLatency = true;
+    bool autoFailoverProxy = true;
+    int proxyFailoverMaxRetries = 3;
+    int proxyConnectWindowSec = kDefaultProxyConnectWindowSec;
 
     static MinecraftTarget::Ptr parseServerTarget(const QString& address, QString* errorMsg = nullptr);
+    static QList<SavedServerEntry> loadSavedServers(const QString& gameRoot);
     static int recommendedSafeSessionRamMiB(uint64_t totalRamMiB, uint64_t availableRamMiB, int totalSessions, int configuredMaxMiB);
     static bool computeRamBudgetWarning(uint64_t availableRamMiB, uint64_t totalRamMiB, int totalSessions, int perSessionMaxMiB);
 };
@@ -50,6 +63,11 @@ struct MultiLaunchPreset {
     bool isolateSaves = false;
     bool autoTileWindows = false;
     bool autoRestartOnCrash = false;
+    bool useCustomProxies = false;
+    QString customProxiesText;
+    bool sortProxiesByLatency = true;
+    bool autoFailoverProxy = true;
+    int proxyFailoverMaxRetries = 3;
 
     MultiLaunchOptions toOptions(AccountList* accountList) const;
     static MultiLaunchPreset fromOptions(const QString& presetName, const MultiLaunchOptions& opts);

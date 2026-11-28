@@ -17,6 +17,7 @@ class QComboBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QPlainTextEdit;
 class QPushButton;
 class QSlider;
 class QSpinBox;
@@ -40,6 +41,11 @@ class MultiLaunchDialog : public QDialog {
     bool isolateSaves() const;
     bool autoTileWindows() const;
     bool autoRestartOnCrash() const;
+    bool useCustomProxies() const;
+    QString customProxiesText() const;
+    bool sortProxiesByLatency() const;
+    bool autoFailoverProxy() const;
+    int proxyFailoverMaxRetries() const;
     MultiLaunchOptions options() const;
 
    public slots:
@@ -52,6 +58,8 @@ class MultiLaunchDialog : public QDialog {
     void onSavePresetClicked();
     void onDeletePresetClicked();
     void updateModeControls();
+    void updateProxyControls();
+    void onTestProxiesClicked();
     void updateRamAutoCap();
     void updateSummary();
 
@@ -76,9 +84,16 @@ class MultiLaunchDialog : public QDialog {
     QComboBox* m_modeCombo = nullptr;
     QLineEdit* m_offlineNameEdit = nullptr;
     QCheckBox* m_autoNumberCheck = nullptr;
-    QLineEdit* m_serverEdit = nullptr;
+    QComboBox* m_serverCombo = nullptr;
     QComboBox* m_windowSizeCombo = nullptr;
     QSpinBox* m_delaySpin = nullptr;
+    QCheckBox* m_useProxiesCheck = nullptr;
+    QPlainTextEdit* m_proxiesEdit = nullptr;
+    QPushButton* m_testProxiesBtn = nullptr;
+    QCheckBox* m_sortProxiesCheck = nullptr;
+    QCheckBox* m_autoFailoverProxyCheck = nullptr;
+    QSpinBox* m_proxyRetriesSpin = nullptr;
+    QLabel* m_proxyStatusLabel = nullptr;
     QCheckBox* m_autoCapRamCheck = nullptr;
     QSpinBox* m_ramCapSpin = nullptr;
     QCheckBox* m_isolateSavesCheck = nullptr;

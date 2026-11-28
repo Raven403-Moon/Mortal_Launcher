@@ -38,8 +38,11 @@
 #include <QPointer>
 #include <tools/BaseProfiler.h>
 
+#include "LaunchMode.h"
+#include "launch/MultiLaunchOptions.h"
 #include "minecraft/auth/MinecraftAccount.h"
 #include "minecraft/launch/MinecraftTarget.h"
+#include "net/SessionProxyManager.h"
 
 class InstanceWindow;
 
@@ -83,6 +86,20 @@ class LaunchController : public Task {
 
     void setAutoTileBatch(bool autoTile) { m_autoTileBatch = autoTile; }
     bool autoTileBatch() const { return m_autoTileBatch; }
+
+    void setProxyCandidates(const QList<CustomProxySpec>& candidates) { m_proxyCandidates = candidates; }
+    const QList<CustomProxySpec>& proxyCandidates() const { return m_proxyCandidates; }
+
+    void setProxyIndex(int index) { m_proxyIndex = index; }
+    int proxyIndex() const { return m_proxyIndex; }
+
+    void setProxyFailoverRemaining(int remaining) { m_proxyFailoverRemaining = remaining; }
+    int proxyFailoverRemaining() const { return m_proxyFailoverRemaining; }
+
+    void setProxyConnectWindowSec(int seconds) { m_proxyConnectWindowSec = seconds; }
+    int proxyConnectWindowSec() const { return m_proxyConnectWindowSec; }
+
+    bool wasProxyFailoverTriggered() const { return m_proxyFailoverTriggered; }
 
     LaunchMode launchMode() const { return m_wantedLaunchMode; }
     QString offlineName() const { return m_offlineName; }
@@ -131,4 +148,9 @@ class LaunchController : public Task {
     int m_autoRestartRemaining = 0;
     bool m_autoTileBatch = false;
     bool m_abortedByUser = false;
+    QList<CustomProxySpec> m_proxyCandidates;
+    int m_proxyIndex = 0;
+    int m_proxyFailoverRemaining = 0;
+    int m_proxyConnectWindowSec = MultiLaunchOptions::kDefaultProxyConnectWindowSec;
+    bool m_proxyFailoverTriggered = false;
 };

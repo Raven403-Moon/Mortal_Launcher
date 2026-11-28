@@ -1561,7 +1561,11 @@ bool Application::launchSession(BaseInstance* instance,
                                 int maxMemOverrideMiB,
                                 bool isolateSaves,
                                 int autoRestartRemaining,
-                                bool autoTileBatch)
+                                bool autoTileBatch,
+                                const QList<CustomProxySpec>& proxyCandidates,
+                                int proxyIndex,
+                                int proxyFailoverRemaining,
+                                int proxyConnectWindowSec)
 {
     if (!instance) {
         return false;
@@ -1602,6 +1606,10 @@ bool Application::launchSession(BaseInstance* instance,
         controller->setIsolateSaves(isolateSaves);
         controller->setAutoRestartRemaining(qBound(0, autoRestartRemaining, MultiLaunchOptions::kMaxAutoRestartAttempts));
         controller->setAutoTileBatch(autoTileBatch);
+        controller->setProxyCandidates(proxyCandidates);
+        controller->setProxyIndex(proxyIndex);
+        controller->setProxyFailoverRemaining(qBound(0, proxyFailoverRemaining, 5));
+        controller->setProxyConnectWindowSec(qBound(5, proxyConnectWindowSec, 120));
         if (window) {
             controller->setParentWidget(window);
         } else if (m_mainWindow) {
@@ -1696,9 +1704,26 @@ bool Application::launchMultiple(BaseInstance* instance, const MultiLaunchOption
         showInstanceWindow(instance, QStringLiteral("console"));
     }
 
+    QList<CustomProxySpec> orderedProxies;
+    if (options.useCustomProxies && !options.customProxiesText.trimmed().isEmpty()) {
+        const QList<CustomProxySpec> parsedProxies = CustomProxySpec::parseList(options.customProxiesText);
+        if (!parsedProxies.isEmpty()) {
+            if (options.sortProxiesByLatency) {
+                const QString targetHost = resolvedTarget ? resolvedTarget->address : QString();
+                const quint16 targetPort = resolvedTarget ? resolvedTarget->port : 25565;
+                orderedProxies = SessionProxyManager::orderProxiesByLatency(parsedProxies, targetHost, targetPort, 2500);
+            } else {
+                orderedProxies = parsedProxies;
+            }
+        }
+    }
+
     QHash<QString, int> baseNameSeq;
     const QString instId = instance->id();
     const int restartBudget = options.autoRestartOnCrash ? MultiLaunchOptions::kMaxAutoRestartAttempts : 0;
+    const int proxyFailoverBudget =
+        (options.useCustomProxies && options.autoFailoverProxy && orderedProxies.size() > 1) ? qBound(0, options.proxyFailoverMaxRetries, 5) : 0;
+    const int proxyWindowSec = qBound(5, options.proxyConnectWindowSec, 120);
     const int maxMemMiB = options.maxMemOverrideMiB;
     const bool isolateSaves = options.isolateSaves;
     const bool autoTile = options.autoTileWindows;
@@ -1717,16 +1742,25 @@ bool Application::launchMultiple(BaseInstance* instance, const MultiLaunchOption
             }
         }
 
+        QList<CustomProxySpec> sessionProxies;
+        if (!orderedProxies.isEmpty()) {
+            const int startIdx = i % orderedProxies.size();
+            for (int offset = 0; offset < orderedProxies.size(); ++offset) {
+                sessionProxies.append(orderedProxies.at((startIdx + offset) % orderedProxies.size()));
+            }
+        }
+
         const auto acc = item.account;
         if (i == 0 || options.staggerDelayMs <= 0) {
             firstStarted &= launchSession(instance, options.mode, resolvedTarget, acc, resolvedName, options.windowSizeOverride,
-                                          maxMemMiB, isolateSaves, restartBudget, autoTile);
+                                          maxMemMiB, isolateSaves, restartBudget, autoTile, sessionProxies, 0, proxyFailoverBudget,
+                                          proxyWindowSec);
         } else {
             const auto windowSize = options.windowSizeOverride;
             const auto mode = options.mode;
             QTimer::singleShot(i * options.staggerDelayMs, this,
                                [this, instId, batchGen, mode, resolvedTarget, acc, resolvedName, windowSize, maxMemMiB, isolateSaves,
-                                restartBudget, autoTile] {
+                                restartBudget, autoTile, sessionProxies, proxyFailoverBudget, proxyWindowSec] {
                                    {
                                        QMutexLocker locker(&m_instanceExtrasMutex);
                                        auto it = m_instanceExtras.find(instId);
@@ -1737,7 +1771,8 @@ bool Application::launchMultiple(BaseInstance* instance, const MultiLaunchOption
                                    }
                                    if (auto* targetInst = instances() ? instances()->getInstanceById(instId) : nullptr) {
                                        launchSession(targetInst, mode, resolvedTarget, acc, resolvedName, windowSize, maxMemMiB,
-                                                     isolateSaves, restartBudget, autoTile);
+                                                     isolateSaves, restartBudget, autoTile, sessionProxies, 0, proxyFailoverBudget,
+                                                     proxyWindowSec);
                                    }
                                });
         }
@@ -1995,6 +2030,10 @@ void Application::controllerFinished()
     bool restartIsolateSaves = false;
     int restartRemaining = 0;
     bool restartAutoTile = false;
+    QList<CustomProxySpec> restartProxies;
+    int restartProxyIndex = 0;
+    int restartProxyFailoverRemaining = 0;
+    int restartProxyWindowSec = MultiLaunchOptions::kDefaultProxyConnectWindowSec;
 
     {
         QMutexLocker locker(&m_instanceExtrasMutex);
@@ -2003,10 +2042,13 @@ void Application::controllerFinished()
         wasSuccessful = controller->wasSuccessful();
         autoCloseConsole = controller->instance() && controller->instance()->settings()->get("AutoCloseConsole").toBool();
 
+        const bool proxyFailover = controller->wasProxyFailoverTriggered() && controller->proxyFailoverRemaining() > 0 &&
+                                   !controller->proxyCandidates().isEmpty() && !extras.killAllInProgress && !m_updateRunning;
         const bool crashedAfterLaunch = !wasSuccessful && !controller->wasAbortedByUser() && controller->launchTask() &&
                                         controller->launchTask()->hadGameProcessStarted() &&
                                         controller->launchTask()->launchState() != LaunchTask::Aborted;
-        if (crashedAfterLaunch && controller->autoRestartRemaining() > 0 && !extras.killAllInProgress && !m_updateRunning) {
+        if ((proxyFailover || (crashedAfterLaunch && controller->autoRestartRemaining() > 0)) && !extras.killAllInProgress &&
+            !m_updateRunning) {
             restartScheduled = true;
             restartMode = controller->launchMode();
             restartTarget = controller->targetToJoin();
@@ -2015,8 +2057,14 @@ void Application::controllerFinished()
             restartWindowSize = controller->windowSizeOverride();
             restartMaxMemMiB = controller->maxMemOverrideMiB();
             restartIsolateSaves = controller->isolateSaves();
-            restartRemaining = controller->autoRestartRemaining() - 1;
+            restartRemaining = proxyFailover ? controller->autoRestartRemaining() : (controller->autoRestartRemaining() - 1);
             restartAutoTile = controller->autoTileBatch();
+            restartProxies = controller->proxyCandidates();
+            restartProxyWindowSec = controller->proxyConnectWindowSec();
+            if (!restartProxies.isEmpty()) {
+                restartProxyIndex = (controller->proxyIndex() + 1) % restartProxies.size();
+            }
+            restartProxyFailoverRemaining = proxyFailover ? (controller->proxyFailoverRemaining() - 1) : controller->proxyFailoverRemaining();
         }
 
         auto it = std::find_if(extras.controllers.begin(), extras.controllers.end(),
@@ -2039,10 +2087,12 @@ void Application::controllerFinished()
     subRunningInstance();
 
     if (restartScheduled) {
-        qWarning() << "Scheduling auto-restart for crashed session on instance" << id << "remaining retries:" << restartRemaining;
-        QTimer::singleShot(1500, this,
+        qWarning() << "Scheduling auto-restart for session on instance" << id << "remaining crash retries:" << restartRemaining
+                   << "proxy failovers:" << restartProxyFailoverRemaining;
+        QTimer::singleShot(1000, this,
                            [this, id, restartMode, restartTarget, restartAccount, restartOfflineName, restartWindowSize, restartMaxMemMiB,
-                            restartIsolateSaves, restartRemaining, restartAutoTile] {
+                            restartIsolateSaves, restartRemaining, restartAutoTile, restartProxies, restartProxyIndex,
+                            restartProxyFailoverRemaining, restartProxyWindowSec] {
                                if (m_updateRunning) {
                                    return;
                                }
@@ -2052,7 +2102,9 @@ void Application::controllerFinished()
                                }
                                const bool launched = launchSession(targetInst, restartMode, restartTarget, restartAccount,
                                                                    restartOfflineName, restartWindowSize, restartMaxMemMiB,
-                                                                   restartIsolateSaves, restartRemaining, restartAutoTile);
+                                                                   restartIsolateSaves, restartRemaining, restartAutoTile,
+                                                                   restartProxies, restartProxyIndex, restartProxyFailoverRemaining,
+                                                                   restartProxyWindowSec);
                                if (launched && restartAutoTile) {
                                    scheduleAutoTileForInstance(id, false);
                                } else if (!launched && shouldExitNow()) {

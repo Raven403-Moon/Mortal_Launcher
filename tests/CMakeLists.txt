@@ -72,3 +72,6 @@ ecm_add_test(MultiLaunchDialog_test.cpp LINK_LIBRARIES Launcher_logic Qt${QT_VER
 
 ecm_add_test(SplitLogHud_test.cpp LINK_LIBRARIES Launcher_logic Qt${QT_VERSION_MAJOR}::Test Qt${QT_VERSION_MAJOR}::Widgets
     TEST_NAME SplitLogHud)
+
+ecm_add_test(SessionProxy_test.cpp LINK_LIBRARIES Launcher_logic Qt${QT_VERSION_MAJOR}::Test Qt${QT_VERSION_MAJOR}::Network
+    TEST_NAME SessionProxy)

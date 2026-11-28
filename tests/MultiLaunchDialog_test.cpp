@@ -4,6 +4,7 @@
 #include <QComboBox>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPlainTextEdit>
 #include <QSlider>
 #include <QSpinBox>
 #include <QTemporaryDir>
@@ -153,24 +154,31 @@ class MultiLaunchDialogTest : public QObject {
         preset.isolateSaves = true;
         preset.autoTileWindows = true;
         preset.autoRestartOnCrash = true;
+        preset.useCustomProxies = true;
+        preset.customProxiesText = QStringLiteral("127.0.0.1:1080\nsocks5://alice:pw@127.0.0.1:1081");
+        preset.proxyFailoverMaxRetries = 4;
         QVERIFY(MultiLaunchPreset::savePresets(instRoot, { preset }));
 
         MultiLaunchDialog dlg(&inst);
         auto* presetCombo = dlg.findChild<QComboBox*>("presetCombo");
-        auto* serverEdit = dlg.findChild<QLineEdit*>("serverEdit");
+        auto* serverCombo = dlg.findChild<QComboBox*>("serverCombo");
         auto* autoCapCheck = dlg.findChild<QCheckBox*>("autoCapRamCheck");
         auto* ramCapSpin = dlg.findChild<QSpinBox*>("ramCapSpin");
         auto* isolateCheck = dlg.findChild<QCheckBox*>("isolateSavesCheck");
         auto* tileCheck = dlg.findChild<QCheckBox*>("autoTileCheck");
         auto* restartCheck = dlg.findChild<QCheckBox*>("autoRestartCheck");
+        auto* useProxiesCheck = dlg.findChild<QCheckBox*>("useProxiesCheck");
+        auto* proxiesEdit = dlg.findChild<QPlainTextEdit*>("proxiesEdit");
 
         QVERIFY(presetCombo != nullptr);
-        QVERIFY(serverEdit != nullptr);
+        QVERIFY(serverCombo != nullptr);
         QVERIFY(autoCapCheck != nullptr);
         QVERIFY(ramCapSpin != nullptr);
         QVERIFY(isolateCheck != nullptr);
         QVERIFY(tileCheck != nullptr);
         QVERIFY(restartCheck != nullptr);
+        QVERIFY(useProxiesCheck != nullptr);
+        QVERIFY(proxiesEdit != nullptr);
 
         const int arenaIdx = presetCombo->findData(QStringLiteral("Arena-4"));
         QVERIFY(arenaIdx > 0);
@@ -184,6 +192,11 @@ class MultiLaunchDialogTest : public QObject {
         QVERIFY(dlg.isolateSaves());
         QVERIFY(dlg.autoTileWindows());
         QVERIFY(dlg.autoRestartOnCrash());
+        QVERIFY(dlg.useCustomProxies());
+        QCOMPARE(dlg.proxyFailoverMaxRetries(), 4);
+        // Preset save strips credentials from customProxiesText
+        QVERIFY(!dlg.customProxiesText().contains(QStringLiteral("alice")));
+        QVERIFY(dlg.customProxiesText().contains(QStringLiteral("127.0.0.1:1081")));
 
         const MultiLaunchOptions opts = dlg.options();
         QVERIFY(opts.targetToJoin != nullptr);
@@ -193,6 +206,12 @@ class MultiLaunchDialogTest : public QObject {
         autoCapCheck->setChecked(false);
         QCOMPARE(dlg.maxMemOverrideMiB(), 0);
         QVERIFY(!ramCapSpin->isEnabled());
+
+        useProxiesCheck->setChecked(false);
+        QVERIFY(!proxiesEdit->isEnabled());
+        useProxiesCheck->setChecked(true);
+        QVERIFY(proxiesEdit->isEnabled());
+        QCOMPARE(dlg.staggerDelayMs(), 0);
     }
 };
 

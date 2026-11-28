@@ -40,6 +40,7 @@
 #include <minecraft/MinecraftInstance.h>
 #include <QDateTime>
 #include <QProcess>
+#include "net/SessionProxyManager.h"
 #include <QSize>
 #include <QTimer>
 #include "LaunchStep.h"
@@ -94,6 +95,11 @@ class LaunchTask : public Task {
 
     void setIsolateSaves(bool isolate) { m_isolateSaves = isolate; }
     bool isolateSaves() const { return m_isolateSaves; }
+
+    void setSessionProxy(const CustomProxySpec& proxy) { m_sessionProxy = proxy; }
+    const CustomProxySpec& sessionProxy() const { return m_sessionProxy; }
+    bool effectiveProxyEndpoint(QString& hostOut, quint16& portOut, QString* displayOut = nullptr);
+    void stopProxyRelay();
 
     QString defaultSessionLogPath() const;
     bool writeSessionLog(const QString& targetFilePath = QString()) const;
@@ -151,6 +157,7 @@ class LaunchTask : public Task {
     void requestLogging();
 
     void sessionStateChanged();
+    void logLineAdded(const QString& line, MessageLevel level);
 
    public slots:
     void onLogLines(const QStringList& lines, MessageLevel defaultLevel = MessageLevel::Launcher);
@@ -191,4 +198,6 @@ class LaunchTask : public Task {
     QDateTime m_startedAt;
     QDateTime m_finishedAt;
     QTimer* m_autoSaveTimer = nullptr;
+    CustomProxySpec m_sessionProxy;
+    std::unique_ptr<LocalSocks5Relay> m_proxyRelay;
 };

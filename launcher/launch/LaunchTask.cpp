@@ -367,7 +367,41 @@ void LaunchTask::onLogLine(QString line, MessageLevel level)
         getLogModel()->append(level, line);
     }
 
+    emit logLineAdded(line, level);
     scheduleAutoSaveLog();
+}
+
+bool LaunchTask::effectiveProxyEndpoint(QString& hostOut, quint16& portOut, QString* displayOut)
+{
+    if (!m_sessionProxy.isValid()) {
+        return false;
+    }
+    if (displayOut) {
+        *displayOut = m_sessionProxy.sanitizedDisplay();
+    }
+    if (m_sessionProxy.hasAuth()) {
+        if (!m_proxyRelay) {
+            m_proxyRelay = std::make_unique<LocalSocks5Relay>(m_sessionProxy, this);
+        }
+        if (!m_proxyRelay->isListening() && !m_proxyRelay->start()) {
+            qWarning() << "Failed to start local SOCKS5 relay for" << m_sessionProxy.sanitizedDisplay();
+            return false;
+        }
+        hostOut = QStringLiteral("127.0.0.1");
+        portOut = m_proxyRelay->listenPort();
+        return portOut > 0;
+    }
+    hostOut = m_sessionProxy.host;
+    portOut = m_sessionProxy.port;
+    return true;
+}
+
+void LaunchTask::stopProxyRelay()
+{
+    if (m_proxyRelay) {
+        m_proxyRelay->stop();
+        m_proxyRelay.reset();
+    }
 }
 
 QString LaunchTask::defaultSessionLogPath() const
@@ -435,6 +469,7 @@ void LaunchTask::flushAutoSaveLog()
 
 void LaunchTask::emitSucceeded()
 {
+    stopProxyRelay();
     state = LaunchTask::Finished;
     m_sessionActive = false;
     m_finishedAt = QDateTime::currentDateTime();
@@ -448,6 +483,7 @@ void LaunchTask::emitSucceeded()
 
 void LaunchTask::emitFailed(QString reason)
 {
+    stopProxyRelay();
     state = LaunchTask::Failed;
     m_sessionActive = false;
     m_finishedAt = QDateTime::currentDateTime();
@@ -462,6 +498,7 @@ void LaunchTask::emitFailed(QString reason)
 
 void LaunchTask::emitAborted()
 {
+    stopProxyRelay();
     state = LaunchTask::Aborted;
     m_sessionActive = false;
     m_finishedAt = QDateTime::currentDateTime();

@@ -52,6 +52,7 @@
 #include "QObjectPtr.h"
 
 #include "minecraft/auth/MinecraftAccount.h"
+#include "net/SessionProxyManager.h"
 
 class LaunchController;
 class LaunchPrepGate;
@@ -318,7 +319,11 @@ class Application : public QApplication {
                        int maxMemOverrideMiB,
                        bool isolateSaves,
                        int autoRestartRemaining,
-                       bool autoTileBatch);
+                       bool autoTileBatch,
+                       const QList<CustomProxySpec>& proxyCandidates = {},
+                       int proxyIndex = 0,
+                       int proxyFailoverRemaining = 0,
+                       int proxyConnectWindowSec = 25);
     void scheduleAutoTileForInstance(const QString& instanceId, bool resetAttempts);
     std::map<QString, InstanceXtras> m_instanceExtras;
     mutable QMutex m_instanceExtrasMutex;

@@ -13,6 +13,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSlider>
@@ -23,6 +24,7 @@
 #include "BaseInstance.h"
 #include "HardwareInfo.h"
 #include "minecraft/auth/AccountList.h"
+#include "net/SessionProxyManager.h"
 #include "settings/SettingsObject.h"
 
 MultiLaunchDialog::MultiLaunchDialog(BaseInstance* instance, QWidget* parent)
@@ -32,7 +34,7 @@ MultiLaunchDialog::MultiLaunchDialog(BaseInstance* instance, QWidget* parent)
     , m_availableRamMiB(HardwareInfo::availableRamMiB())
 {
     setWindowTitle(tr("Multi-Account / Multi-Session Launch"));
-    resize(530, 680);
+    resize(560, 790);
 
     auto* mainLayout = new QVBoxLayout(this);
 
@@ -169,10 +171,23 @@ MultiLaunchDialog::MultiLaunchDialog(BaseInstance* instance, QWidget* parent)
     m_autoNumberCheck->setChecked(true);
     optionsForm->addRow(QString(), m_autoNumberCheck);
 
-    m_serverEdit = new QLineEdit(optionsGroup);
-    m_serverEdit->setObjectName(QStringLiteral("serverEdit"));
-    m_serverEdit->setPlaceholderText(tr("Optional server address (e.g. play.example.com:25565)"));
-    optionsForm->addRow(tr("Server address:"), m_serverEdit);
+    m_serverCombo = new QComboBox(optionsGroup);
+    m_serverCombo->setObjectName(QStringLiteral("serverCombo"));
+    m_serverCombo->setEditable(true);
+    m_serverCombo->setInsertPolicy(QComboBox::NoInsert);
+    if (m_serverCombo->lineEdit()) {
+        m_serverCombo->lineEdit()->setPlaceholderText(tr("Optional server address (e.g. play.example.com:25565)"));
+    }
+    if (m_instance) {
+        const QList<SavedServerEntry> savedServers = MultiLaunchOptions::loadSavedServers(m_instance->gameRoot());
+        for (const SavedServerEntry& srv : savedServers) {
+            const QString label = (srv.name == srv.address) ? srv.address : QString("%1 (%2)").arg(srv.name, srv.address);
+            m_serverCombo->addItem(label, srv.address);
+        }
+    }
+    m_serverCombo->setCurrentIndex(-1);
+    m_serverCombo->setEditText(QString());
+    optionsForm->addRow(tr("Server address:"), m_serverCombo);
 
     m_windowSizeCombo = new QComboBox(optionsGroup);
     m_windowSizeCombo->setObjectName(QStringLiteral("windowSizeCombo"));
@@ -219,6 +234,49 @@ MultiLaunchDialog::MultiLaunchDialog(BaseInstance* instance, QWidget* parent)
     optionsForm->addRow(QString(), m_autoRestartCheck);
 
     mainLayout->addWidget(optionsGroup);
+
+    auto* proxyGroup = new QGroupBox(tr("Custom Proxy (SOCKS5) & Fast Join"), this);
+    auto* proxyLayout = new QVBoxLayout(proxyGroup);
+
+    auto* proxyTopRow = new QHBoxLayout();
+    m_useProxiesCheck = new QCheckBox(tr("Use custom SOCKS5 proxies per session"), proxyGroup);
+    m_useProxiesCheck->setObjectName(QStringLiteral("useProxiesCheck"));
+    m_testProxiesBtn = new QPushButton(tr("Test & Sort"), proxyGroup);
+    m_testProxiesBtn->setObjectName(QStringLiteral("testProxiesBtn"));
+    proxyTopRow->addWidget(m_useProxiesCheck, 1);
+    proxyTopRow->addWidget(m_testProxiesBtn);
+    proxyLayout->addLayout(proxyTopRow);
+
+    m_proxiesEdit = new QPlainTextEdit(proxyGroup);
+    m_proxiesEdit->setObjectName(QStringLiteral("proxiesEdit"));
+    m_proxiesEdit->setFixedHeight(68);
+    m_proxiesEdit->setPlaceholderText(tr("One SOCKS5 proxy per line: ip:port, ip:port:user:pass, or socks5://user:pass@ip:port"));
+    proxyLayout->addWidget(m_proxiesEdit);
+
+    auto* proxyOptRow = new QHBoxLayout();
+    m_sortProxiesCheck = new QCheckBox(tr("Auto-rank fastest first"), proxyGroup);
+    m_sortProxiesCheck->setObjectName(QStringLiteral("sortProxiesCheck"));
+    m_sortProxiesCheck->setChecked(true);
+    m_autoFailoverProxyCheck = new QCheckBox(tr("Auto-switch on block/timeout:"), proxyGroup);
+    m_autoFailoverProxyCheck->setObjectName(QStringLiteral("autoFailoverProxyCheck"));
+    m_autoFailoverProxyCheck->setChecked(true);
+    m_proxyRetriesSpin = new QSpinBox(proxyGroup);
+    m_proxyRetriesSpin->setObjectName(QStringLiteral("proxyRetriesSpin"));
+    m_proxyRetriesSpin->setRange(0, 5);
+    m_proxyRetriesSpin->setValue(3);
+    m_proxyRetriesSpin->setSuffix(tr(" retries"));
+    proxyOptRow->addWidget(m_sortProxiesCheck);
+    proxyOptRow->addWidget(m_autoFailoverProxyCheck);
+    proxyOptRow->addWidget(m_proxyRetriesSpin);
+    proxyLayout->addLayout(proxyOptRow);
+
+    m_proxyStatusLabel = new QLabel(tr("Proxy disabled. Enable to assign fastest SOCKS5 proxies and skip launch delay."), proxyGroup);
+    m_proxyStatusLabel->setObjectName(QStringLiteral("proxyStatusLabel"));
+    m_proxyStatusLabel->setStyleSheet(QStringLiteral("color: #94a3b8;"));
+    m_proxyStatusLabel->setWordWrap(true);
+    proxyLayout->addWidget(m_proxyStatusLabel);
+
+    mainLayout->addWidget(proxyGroup);
 
     m_ramWarningLabel = new QLabel(this);
     m_ramWarningLabel->setObjectName(QStringLiteral("ramWarningLabel"));
@@ -271,11 +329,30 @@ MultiLaunchDialog::MultiLaunchDialog(BaseInstance* instance, QWidget* parent)
         updateSummary();
     });
     connect(m_ramCapSpin, qOverload<int>(&QSpinBox::valueChanged), this, &MultiLaunchDialog::updateSummary);
+    connect(m_serverCombo, qOverload<int>(&QComboBox::activated), this, [this](int index) {
+        if (index < 0) {
+            return;
+        }
+        const QString addr = m_serverCombo->itemData(index).toString().trimmed();
+        if (!addr.isEmpty()) {
+            QSignalBlocker blocker(m_serverCombo);
+            m_serverCombo->setEditText(addr);
+        }
+    });
+    connect(m_useProxiesCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        if (checked && m_delaySpin) {
+            m_delaySpin->setValue(0);
+        }
+        updateProxyControls();
+    });
+    connect(m_autoFailoverProxyCheck, &QCheckBox::toggled, this, &MultiLaunchDialog::updateProxyControls);
+    connect(m_testProxiesBtn, &QPushButton::clicked, this, &MultiLaunchDialog::onTestProxiesClicked);
     connect(buttonBox, &QDialogButtonBox::accepted, this, &MultiLaunchDialog::accept);
     connect(buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
     reloadPresets();
     updateModeControls();
+    updateProxyControls();
     updateRamAutoCap();
     updateSummary();
 }
@@ -286,8 +363,24 @@ void MultiLaunchDialog::accept()
     const QString server = serverAddress();
     if (!server.isEmpty() && !MultiLaunchOptions::parseServerTarget(server, &err)) {
         QMessageBox::warning(this, tr("Invalid Server Address"), err);
-        m_serverEdit->setFocus();
+        m_serverCombo->setFocus();
         return;
+    }
+    if (useCustomProxies()) {
+        QStringList invalidLines;
+        const QList<CustomProxySpec> parsed = CustomProxySpec::parseList(customProxiesText(), &invalidLines);
+        if (!invalidLines.isEmpty()) {
+            QMessageBox::warning(this, tr("Invalid Proxy Entry"),
+                                 tr("Invalid SOCKS5 proxy line:\n%1").arg(invalidLines.first()));
+            m_proxiesEdit->setFocus();
+            return;
+        }
+        if (parsed.isEmpty()) {
+            QMessageBox::warning(this, tr("No Proxies Provided"),
+                                 tr("Please enter at least one SOCKS5 proxy or disable custom proxies."));
+            m_proxiesEdit->setFocus();
+            return;
+        }
     }
     QDialog::accept();
 }
@@ -370,7 +463,7 @@ QSize MultiLaunchDialog::windowSizeOverride() const
 
 QString MultiLaunchDialog::serverAddress() const
 {
-    return m_serverEdit ? m_serverEdit->text().trimmed() : QString();
+    return m_serverCombo ? m_serverCombo->currentText().trimmed() : QString();
 }
 
 int MultiLaunchDialog::maxMemOverrideMiB() const
@@ -396,6 +489,31 @@ bool MultiLaunchDialog::autoRestartOnCrash() const
     return m_autoRestartCheck && m_autoRestartCheck->isChecked();
 }
 
+bool MultiLaunchDialog::useCustomProxies() const
+{
+    return m_useProxiesCheck && m_useProxiesCheck->isChecked();
+}
+
+QString MultiLaunchDialog::customProxiesText() const
+{
+    return m_proxiesEdit ? m_proxiesEdit->toPlainText() : QString();
+}
+
+bool MultiLaunchDialog::sortProxiesByLatency() const
+{
+    return m_sortProxiesCheck && m_sortProxiesCheck->isChecked();
+}
+
+bool MultiLaunchDialog::autoFailoverProxy() const
+{
+    return m_autoFailoverProxyCheck && m_autoFailoverProxyCheck->isChecked();
+}
+
+int MultiLaunchDialog::proxyFailoverMaxRetries() const
+{
+    return m_proxyRetriesSpin ? m_proxyRetriesSpin->value() : 3;
+}
+
 MultiLaunchOptions MultiLaunchDialog::options() const
 {
     MultiLaunchOptions opts;
@@ -412,6 +530,11 @@ MultiLaunchOptions MultiLaunchDialog::options() const
     opts.isolateSaves = isolateSaves();
     opts.autoTileWindows = autoTileWindows();
     opts.autoRestartOnCrash = autoRestartOnCrash();
+    opts.useCustomProxies = useCustomProxies();
+    opts.customProxiesText = customProxiesText();
+    opts.sortProxiesByLatency = sortProxiesByLatency();
+    opts.autoFailoverProxy = autoFailoverProxy();
+    opts.proxyFailoverMaxRetries = proxyFailoverMaxRetries();
     return opts;
 }
 
@@ -481,7 +604,7 @@ void MultiLaunchDialog::applyPreset(const MultiLaunchPreset& preset)
 
     m_offlineNameEdit->setText(preset.offlineName);
     m_autoNumberCheck->setChecked(preset.autoNumberOfflineNames);
-    m_serverEdit->setText(preset.serverAddress);
+    m_serverCombo->setEditText(preset.serverAddress);
     m_delaySpin->setValue(preset.staggerDelayMs);
 
     int sizeIdx = 0;
@@ -505,8 +628,17 @@ void MultiLaunchDialog::applyPreset(const MultiLaunchPreset& preset)
     m_isolateSavesCheck->setChecked(preset.isolateSaves);
     m_autoTileCheck->setChecked(preset.autoTileWindows);
     m_autoRestartCheck->setChecked(preset.autoRestartOnCrash);
+    {
+        QSignalBlocker pb(m_useProxiesCheck);
+        m_useProxiesCheck->setChecked(preset.useCustomProxies);
+    }
+    m_proxiesEdit->setPlainText(preset.customProxiesText);
+    m_sortProxiesCheck->setChecked(preset.sortProxiesByLatency);
+    m_autoFailoverProxyCheck->setChecked(preset.autoFailoverProxy);
+    m_proxyRetriesSpin->setValue(qBound(0, preset.proxyFailoverMaxRetries, 5));
 
     updateModeControls();
+    updateProxyControls();
     updateSummary();
 }
 
@@ -621,6 +753,70 @@ void MultiLaunchDialog::updateModeControls()
         m_offlineNameEdit->setPlaceholderText(tr("Optional demo player name (defaults to Player)"));
     } else {
         m_offlineNameEdit->setPlaceholderText(tr("Optional offline player name (defaults to account or Player)"));
+    }
+}
+
+void MultiLaunchDialog::updateProxyControls()
+{
+    const bool enabled = useCustomProxies();
+    m_proxiesEdit->setEnabled(enabled);
+    m_testProxiesBtn->setEnabled(enabled);
+    m_sortProxiesCheck->setEnabled(enabled);
+    m_autoFailoverProxyCheck->setEnabled(enabled);
+    m_proxyRetriesSpin->setEnabled(enabled && autoFailoverProxy());
+    if (!enabled && m_proxyStatusLabel) {
+        m_proxyStatusLabel->setText(tr("Proxy disabled. Enable to assign fastest SOCKS5 proxies and skip launch delay."));
+        m_proxyStatusLabel->setStyleSheet(QStringLiteral("color: #94a3b8;"));
+    } else if (enabled && m_proxyStatusLabel && m_proxiesEdit->toPlainText().trimmed().isEmpty()) {
+        m_proxyStatusLabel->setText(tr("Enter SOCKS5 proxies above and click Test & Sort to rank by latency."));
+        m_proxyStatusLabel->setStyleSheet(QStringLiteral("color: #38bdf8;"));
+    }
+}
+
+void MultiLaunchDialog::onTestProxiesClicked()
+{
+    QStringList invalidLines;
+    const QList<CustomProxySpec> parsed = CustomProxySpec::parseList(customProxiesText(), &invalidLines);
+    if (!invalidLines.isEmpty()) {
+        QMessageBox::warning(this, tr("Invalid Proxy Entry"), tr("Invalid SOCKS5 proxy line:\n%1").arg(invalidLines.first()));
+        return;
+    }
+    if (parsed.isEmpty()) {
+        QMessageBox::information(this, tr("No Proxies"), tr("Please enter at least one SOCKS5 proxy first."));
+        return;
+    }
+
+    m_testProxiesBtn->setEnabled(false);
+    m_proxyStatusLabel->setText(tr("Probing %1 proxy server(s)...").arg(parsed.size()));
+    m_proxyStatusLabel->setStyleSheet(QStringLiteral("color: #38bdf8;"));
+    QApplication::processEvents();
+
+    const MinecraftTarget::Ptr target = MultiLaunchOptions::parseServerTarget(serverAddress());
+    const QString targetHost = target ? target->address : QString();
+    const quint16 targetPort = target ? target->port : 25565;
+
+    const QList<ProxyProbeResult> probed = SessionProxyManager::probeAndSortSync(parsed, targetHost, targetPort, 2500);
+    int reachableCount = 0;
+    int fastestMs = -1;
+    QStringList sortedLines;
+    for (const ProxyProbeResult& item : probed) {
+        sortedLines.append(item.proxy.toLine(true));
+        if (item.reachable) {
+            ++reachableCount;
+            if (fastestMs < 0 || item.latencyMs < fastestMs) {
+                fastestMs = item.latencyMs;
+            }
+        }
+    }
+    m_proxiesEdit->setPlainText(sortedLines.join('\n'));
+    m_testProxiesBtn->setEnabled(true);
+
+    if (reachableCount == 0) {
+        m_proxyStatusLabel->setText(tr("0/%1 reachable. Check proxy host/port or firewall.").arg(probed.size()));
+        m_proxyStatusLabel->setStyleSheet(QStringLiteral("color: #f59e0b; font-weight: bold;"));
+    } else {
+        m_proxyStatusLabel->setText(tr("Sorted %1/%2 reachable (fastest: %3 ms).").arg(reachableCount).arg(probed.size()).arg(fastestMs));
+        m_proxyStatusLabel->setStyleSheet(QStringLiteral("color: #22c55e; font-weight: bold;"));
     }
 }
 

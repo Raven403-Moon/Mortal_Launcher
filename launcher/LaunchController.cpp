@@ -400,6 +400,33 @@ void LaunchController::launchInstance()
     if (m_isolateSaves) {
         m_launcher->setIsolateSaves(true);
     }
+    if (!m_proxyCandidates.isEmpty()) {
+        const int idx = qBound(0, m_proxyIndex, m_proxyCandidates.size() - 1);
+        m_launcher->setSessionProxy(m_proxyCandidates.at(idx));
+        if (m_proxyFailoverRemaining > 0 && m_proxyCandidates.size() > 1) {
+            auto watchConn = std::make_shared<QMetaObject::Connection>();
+            auto* watchTimer = new QTimer(m_launcher);
+            watchTimer->setSingleShot(true);
+            const int windowMs = qBound(5, m_proxyConnectWindowSec, 120) * 1000;
+            *watchConn = connect(m_launcher, &LaunchTask::logLineAdded, this,
+                                 [this, watchConn, watchTimer](const QString& line, [[maybe_unused]] MessageLevel level) {
+                                     if (m_proxyFailoverTriggered || !m_launcher) {
+                                         return;
+                                     }
+                                     if (SessionProxyManager::isConnectionFailureLogLine(line)) {
+                                         m_proxyFailoverTriggered = true;
+                                         disconnect(*watchConn);
+                                         watchTimer->stop();
+                                         m_launcher->onLogLine(
+                                             QStringLiteral("[Proxy Failover] Connection failure detected; switching to next proxy..."),
+                                             MessageLevel::Warning);
+                                         m_launcher->abort();
+                                     }
+                                 });
+            connect(watchTimer, &QTimer::timeout, m_launcher, [watchConn]() { disconnect(*watchConn); });
+            watchTimer->start(windowMs);
+        }
+    }
 
     const auto* console = qobject_cast<InstanceWindow*>(m_parentWidget);
     const auto showConsole = m_instance->settings()->get("ShowConsole").toBool();

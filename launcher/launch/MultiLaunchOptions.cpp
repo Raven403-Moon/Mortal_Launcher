@@ -11,6 +11,13 @@
 
 #include "FileSystem.h"
 #include "minecraft/auth/AccountList.h"
+#include "net/SessionProxyManager.h"
+
+#include <io/stream_reader.h>
+#include <tag_compound.h>
+#include <tag_list.h>
+#include <tag_string.h>
+#include <sstream>
 
 MinecraftTarget::Ptr MultiLaunchOptions::parseServerTarget(const QString& address, QString* errorMsg)
 {
@@ -53,6 +60,58 @@ MinecraftTarget::Ptr MultiLaunchOptions::parseServerTarget(const QString& addres
     }
 
     return std::make_shared<MinecraftTarget>(parsed);
+}
+
+QList<SavedServerEntry> MultiLaunchOptions::loadSavedServers(const QString& gameRoot)
+{
+    QList<SavedServerEntry> servers;
+    if (gameRoot.isEmpty()) {
+        return servers;
+    }
+
+    const QString serversDatPath = FS::PathCombine(gameRoot, QStringLiteral("servers.dat"));
+    QFile file(serversDatPath);
+    if (!file.exists() || !file.open(QIODevice::ReadOnly)) {
+        return servers;
+    }
+
+    const QByteArray raw = file.readAll();
+    if (raw.isEmpty()) {
+        return servers;
+    }
+
+    try {
+        std::istringstream stream(std::string(raw.constData(), static_cast<size_t>(raw.size())));
+        auto pair = nbt::io::read_compound(stream);
+        if (!pair.second || !pair.second->has_key("servers", nbt::tag_type::List)) {
+            return servers;
+        }
+        auto& list = pair.second->at("servers").as<nbt::tag_list>();
+        for (const auto& val : list) {
+            if (val.get_type() != nbt::tag_type::Compound) {
+                continue;
+            }
+            const auto& entry = val.as<nbt::tag_compound>();
+            if (!entry.has_key("ip", nbt::tag_type::String)) {
+                continue;
+            }
+            const QString ip = QString::fromStdString(entry.at("ip").as<nbt::tag_string>().get()).trimmed();
+            if (ip.isEmpty()) {
+                continue;
+            }
+            QString name = ip;
+            if (entry.has_key("name", nbt::tag_type::String)) {
+                const QString parsedName = QString::fromStdString(entry.at("name").as<nbt::tag_string>().get()).trimmed();
+                if (!parsedName.isEmpty()) {
+                    name = parsedName;
+                }
+            }
+            servers.append({ name, ip });
+        }
+    } catch (const std::exception&) {
+        return {};
+    }
+    return servers;
 }
 
 int MultiLaunchOptions::recommendedSafeSessionRamMiB(uint64_t totalRamMiB,
@@ -130,6 +189,11 @@ MultiLaunchOptions MultiLaunchPreset::toOptions(AccountList* accountList) const
     opts.isolateSaves = isolateSaves;
     opts.autoTileWindows = autoTileWindows;
     opts.autoRestartOnCrash = autoRestartOnCrash;
+    opts.useCustomProxies = useCustomProxies;
+    opts.customProxiesText = customProxiesText;
+    opts.sortProxiesByLatency = sortProxiesByLatency;
+    opts.autoFailoverProxy = autoFailoverProxy;
+    opts.proxyFailoverMaxRetries = qBound(0, proxyFailoverMaxRetries, 5);
 
     if (accountList && opts.mode != LaunchMode::Demo) {
         for (const QString& wantedId : accountIds) {
@@ -165,6 +229,11 @@ MultiLaunchPreset MultiLaunchPreset::fromOptions(const QString& presetName, cons
     preset.isolateSaves = opts.isolateSaves;
     preset.autoTileWindows = opts.autoTileWindows;
     preset.autoRestartOnCrash = opts.autoRestartOnCrash;
+    preset.useCustomProxies = opts.useCustomProxies;
+    preset.customProxiesText = CustomProxySpec::stripCredentialsFromList(opts.customProxiesText);
+    preset.sortProxiesByLatency = opts.sortProxiesByLatency;
+    preset.autoFailoverProxy = opts.autoFailoverProxy;
+    preset.proxyFailoverMaxRetries = qBound(0, opts.proxyFailoverMaxRetries, 5);
 
     for (const auto& acc : opts.accounts) {
         if (!acc) {
@@ -237,6 +306,11 @@ QList<MultiLaunchPreset> MultiLaunchPreset::loadPresets(const QString& instanceR
         preset.isolateSaves = obj.value(QStringLiteral("isolateSaves")).toBool(false);
         preset.autoTileWindows = obj.value(QStringLiteral("autoTileWindows")).toBool(false);
         preset.autoRestartOnCrash = obj.value(QStringLiteral("autoRestartOnCrash")).toBool(false);
+        preset.useCustomProxies = obj.value(QStringLiteral("useCustomProxies")).toBool(false);
+        preset.customProxiesText = obj.value(QStringLiteral("customProxiesText")).toString();
+        preset.sortProxiesByLatency = obj.value(QStringLiteral("sortProxiesByLatency")).toBool(true);
+        preset.autoFailoverProxy = obj.value(QStringLiteral("autoFailoverProxy")).toBool(true);
+        preset.proxyFailoverMaxRetries = qBound(0, obj.value(QStringLiteral("proxyFailoverMaxRetries")).toInt(3), 5);
 
         result.append(preset);
     }
@@ -271,6 +345,11 @@ bool MultiLaunchPreset::savePresets(const QString& instanceRoot, const QList<Mul
         obj.insert(QStringLiteral("isolateSaves"), preset.isolateSaves);
         obj.insert(QStringLiteral("autoTileWindows"), preset.autoTileWindows);
         obj.insert(QStringLiteral("autoRestartOnCrash"), preset.autoRestartOnCrash);
+        obj.insert(QStringLiteral("useCustomProxies"), preset.useCustomProxies);
+        obj.insert(QStringLiteral("customProxiesText"), CustomProxySpec::stripCredentialsFromList(preset.customProxiesText));
+        obj.insert(QStringLiteral("sortProxiesByLatency"), preset.sortProxiesByLatency);
+        obj.insert(QStringLiteral("autoFailoverProxy"), preset.autoFailoverProxy);
+        obj.insert(QStringLiteral("proxyFailoverMaxRetries"), qBound(0, preset.proxyFailoverMaxRetries, 5));
         arr.append(obj);
     }
 
