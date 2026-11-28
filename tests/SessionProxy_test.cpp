@@ -114,6 +114,60 @@ class MockSocks5Server : public QTcpServer {
     bool m_requireAuth = false;
 };
 
+class MockHttpConnectServer : public QTcpServer {
+    Q_OBJECT
+   public:
+    explicit MockHttpConnectServer(QByteArray expectedAuthB64, QObject* parent = nullptr)
+        : QTcpServer(parent), m_expectedAuthB64(std::move(expectedAuthB64))
+    {
+        connect(this, &QTcpServer::newConnection, this, &MockHttpConnectServer::handleConn);
+    }
+
+   private slots:
+    void handleConn()
+    {
+        while (hasPendingConnections()) {
+            QTcpSocket* s = nextPendingConnection();
+            connect(s, &QTcpSocket::readyRead, this, [this, s]() {
+                QByteArray buf = s->property("buf").toByteArray();
+                buf.append(s->readAll());
+                bool established = s->property("established").toBool();
+                if (!established) {
+                    if (!buf.isEmpty() && static_cast<unsigned char>(buf[0]) == 0x05) {
+                        s->write("HTTP/1.1 400 Bad Request\r\n\r\n");
+                        s->close();
+                        return;
+                    }
+                    const int endIdx = buf.indexOf("\r\n\r\n");
+                    if (endIdx < 0) {
+                        s->setProperty("buf", buf);
+                        return;
+                    }
+                    const QByteArray hdr = buf.left(endIdx + 4);
+                    buf.remove(0, endIdx + 4);
+                    if (!m_expectedAuthB64.isEmpty() && !hdr.contains("Proxy-Authorization: Basic " + m_expectedAuthB64)) {
+                        s->write("HTTP/1.1 407 Proxy Authentication Required\r\n\r\n");
+                        s->close();
+                        return;
+                    }
+                    s->write("HTTP/1.1 200 Connection Established\r\n\r\n");
+                    s->setProperty("established", true);
+                    established = true;
+                }
+                if (established && !buf.isEmpty()) {
+                    s->write(buf);
+                    buf.clear();
+                }
+                s->setProperty("buf", buf);
+            });
+            connect(s, &QTcpSocket::disconnected, s, &QTcpSocket::deleteLater);
+        }
+    }
+
+   private:
+    QByteArray m_expectedAuthB64;
+};
+
 }  // namespace
 
 class SessionProxyTest : public QObject {
@@ -142,7 +196,13 @@ class SessionProxyTest : public QObject {
         QCOMPARE(p3.username, QStringLiteral("bob"));
         QCOMPARE(p3.password, QStringLiteral("pw"));
 
-        const CustomProxySpec bad = CustomProxySpec::parse("http://1.2.3.4:8080", &err);
+        const CustomProxySpec httpSpec = CustomProxySpec::parse("http://user1:pass2@gw.vital-data.io:8888", &err);
+        QVERIFY(httpSpec.isValid());
+        QCOMPARE(httpSpec.protocol, ProxyProtocol::Http);
+        QCOMPARE(httpSpec.host, QStringLiteral("gw.vital-data.io"));
+        QCOMPARE(httpSpec.port, quint16(8888));
+
+        const CustomProxySpec bad = CustomProxySpec::parse("ftp://1.2.3.4:21", &err);
         QVERIFY(!bad.isValid());
 
         const QString stripped = CustomProxySpec::stripCredentialsFromList("socks5://user1:pass2@10.0.0.2:9050\n10.0.0.3:1081:bob:pw");
@@ -153,7 +213,11 @@ class SessionProxyTest : public QObject {
     {
         QVERIFY(SessionProxyManager::isConnectionFailureLogLine("[Render thread/ERROR]: io.netty.channel.ConnectTimeoutException: connection timed out"));
         QVERIFY(SessionProxyManager::isConnectionFailureLogLine("Failed to connect to the server: Connection refused"));
-        QVERIFY(SessionProxyManager::isConnectionFailureLogLine("java.net.SocketException: SOCKS5 authentication failed"));
+        QVERIFY(SessionProxyManager::isConnectionFailureLogLine("[Proxy Tunnel] Failed to start local game tunnel"));
+        QVERIFY(!SessionProxyManager::isConnectionFailureLogLine(
+            "com.mojang.authlib.exceptions.MinecraftClientException: Failed to read from https://discovery.minecraftservices.com/minecraft/client due to SOCKS server general failure"));
+        QVERIFY(!SessionProxyManager::isConnectionFailureLogLine(
+            "com.mojang.realmsclient.exception.RealmsServiceException: Realms service error (500) with message 'Could not connect to Realms: SOCKS server general failure'"));
         QVERIFY(!SessionProxyManager::isConnectionFailureLogLine("[Render thread/INFO]: Narrator library loaded"));
     }
 
@@ -214,6 +278,42 @@ class SessionProxyTest : public QObject {
         client.write("PING_RELAY");
         QVERIFY(QTest::qWaitFor([&]() { return client.bytesAvailable() >= 10; }, 1000));
         QCOMPARE(client.readAll(), QByteArray("PING_RELAY"));
+    }
+
+    void test_autoHttpConnectRelayAndGameTunnel()
+    {
+        const QByteArray expectedB64 = QByteArray("alice:secret").toBase64();
+        MockHttpConnectServer httpProxy(expectedB64);
+        QVERIFY(httpProxy.listen(QHostAddress::LocalHost, 0));
+
+        // Scheme-less user:pass@host:port should auto-detect HTTP CONNECT fallback
+        const CustomProxySpec autoSpec = CustomProxySpec::parse(QString("alice:secret@127.0.0.1:%1").arg(httpProxy.serverPort()));
+        QVERIFY(autoSpec.isValid());
+        QCOMPARE(autoSpec.protocol, ProxyProtocol::Auto);
+
+        LocalSocks5Relay relay(autoSpec);
+        QVERIFY(relay.start());
+        QTcpSocket socksClient;
+        socksClient.connectToHost(QHostAddress::LocalHost, relay.listenPort());
+        QVERIFY(QTest::qWaitFor([&]() { return socksClient.state() == QAbstractSocket::ConnectedState; }, 1000));
+        socksClient.write(QByteArray::fromHex("050100"));
+        QVERIFY(QTest::qWaitFor([&]() { return socksClient.bytesAvailable() >= 2; }, 1000));
+        QCOMPARE(socksClient.read(2), QByteArray::fromHex("0500"));
+        socksClient.write(QByteArray::fromHex("050100017f0000010050"));
+        QVERIFY(QTest::qWaitFor([&]() { return socksClient.bytesAvailable() >= 10; }, 1000));
+        QCOMPARE(socksClient.read(10)[1], char(0x00));
+        socksClient.write("HTTP_VIA_SOCKS_RELAY");
+        QVERIFY(QTest::qWaitFor([&]() { return socksClient.bytesAvailable() >= 20; }, 1000));
+        QCOMPARE(socksClient.readAll(), QByteArray("HTTP_VIA_SOCKS_RELAY"));
+
+        LocalGameServerTunnel tunnel(autoSpec, QStringLiteral("play.example.com"), 25565);
+        QVERIFY(tunnel.start());
+        QTcpSocket gameClient;
+        gameClient.connectToHost(QHostAddress::LocalHost, tunnel.listenPort());
+        QVERIFY(QTest::qWaitFor([&]() { return gameClient.state() == QAbstractSocket::ConnectedState; }, 1000));
+        gameClient.write("MC_GAME_STREAM");
+        QVERIFY(QTest::qWaitFor([&]() { return gameClient.bytesAvailable() >= 14; }, 1000));
+        QCOMPARE(gameClient.readAll(), QByteArray("MC_GAME_STREAM"));
     }
 
     void test_loadSavedServersNbt()

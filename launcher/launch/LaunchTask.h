@@ -40,6 +40,7 @@
 #include <minecraft/MinecraftInstance.h>
 #include <QDateTime>
 #include <QProcess>
+#include "minecraft/launch/MinecraftTarget.h"
 #include "net/SessionProxyManager.h"
 #include <QSize>
 #include <QTimer>
@@ -99,6 +100,7 @@ class LaunchTask : public Task {
     void setSessionProxy(const CustomProxySpec& proxy) { m_sessionProxy = proxy; }
     const CustomProxySpec& sessionProxy() const { return m_sessionProxy; }
     bool effectiveProxyEndpoint(QString& hostOut, quint16& portOut, QString* displayOut = nullptr);
+    MinecraftTarget::Ptr effectiveGameTarget(const MinecraftTarget::Ptr& originalTarget, QString* tunnelLogOut = nullptr);
     void stopProxyRelay();
 
     QString defaultSessionLogPath() const;
@@ -200,4 +202,5 @@ class LaunchTask : public Task {
     QTimer* m_autoSaveTimer = nullptr;
     CustomProxySpec m_sessionProxy;
     std::unique_ptr<LocalSocks5Relay> m_proxyRelay;
+    std::unique_ptr<LocalGameServerTunnel> m_gameTunnel;
 };

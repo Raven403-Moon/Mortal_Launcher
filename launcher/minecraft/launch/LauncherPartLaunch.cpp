@@ -92,7 +92,12 @@ void LauncherPartLaunch::executeTask()
         }
     }
 
-    m_launchScript = instance->createLaunchScript(m_session, m_targetToJoin, m_parent->effectiveGameRoot(), m_parent->sessionLabel(),
+    QString tunnelLog;
+    const MinecraftTarget::Ptr effectiveTarget = m_parent ? m_parent->effectiveGameTarget(m_targetToJoin, &tunnelLog) : m_targetToJoin;
+    if (!tunnelLog.isEmpty()) {
+        emit logLine(tunnelLog, MessageLevel::Launcher);
+    }
+    m_launchScript = instance->createLaunchScript(m_session, effectiveTarget, m_parent->effectiveGameRoot(), m_parent->sessionLabel(),
                                                   m_parent->overrideWindowSize());
     QStringList args = instance->javaArguments(m_parent ? m_parent->overrideMaxMemMiB() : 0);
     QString proxyHost;

@@ -250,7 +250,7 @@ MultiLaunchDialog::MultiLaunchDialog(BaseInstance* instance, QWidget* parent)
     m_proxiesEdit = new QPlainTextEdit(proxyGroup);
     m_proxiesEdit->setObjectName(QStringLiteral("proxiesEdit"));
     m_proxiesEdit->setFixedHeight(68);
-    m_proxiesEdit->setPlaceholderText(tr("One SOCKS5 proxy per line: ip:port, ip:port:user:pass, or socks5://user:pass@ip:port"));
+    m_proxiesEdit->setPlaceholderText(tr("One proxy per line (SOCKS5 or HTTP): ip:port, user:pass@ip:port, or http://user:pass@ip:port"));
     proxyLayout->addWidget(m_proxiesEdit);
 
     auto* proxyOptRow = new QHBoxLayout();

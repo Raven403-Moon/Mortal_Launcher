@@ -379,7 +379,7 @@ bool LaunchTask::effectiveProxyEndpoint(QString& hostOut, quint16& portOut, QStr
     if (displayOut) {
         *displayOut = m_sessionProxy.sanitizedDisplay();
     }
-    if (m_sessionProxy.hasAuth()) {
+    if (m_sessionProxy.hasAuth() || m_sessionProxy.protocol != ProxyProtocol::Socks5) {
         if (!m_proxyRelay) {
             m_proxyRelay = std::make_unique<LocalSocks5Relay>(m_sessionProxy, this);
         }
@@ -396,11 +396,51 @@ bool LaunchTask::effectiveProxyEndpoint(QString& hostOut, quint16& portOut, QStr
     return true;
 }
 
+MinecraftTarget::Ptr LaunchTask::effectiveGameTarget(const MinecraftTarget::Ptr& originalTarget, QString* tunnelLogOut)
+{
+    if (!originalTarget || originalTarget->address.isEmpty() || !m_sessionProxy.isValid()) {
+        return originalTarget;
+    }
+    if (SessionProxyManager::isLocalTargetHost(originalTarget->address)) {
+        if (tunnelLogOut) {
+            *tunnelLogOut = QStringLiteral("Target %1:%2 is local; bypassing remote proxy tunnel for game connection.")
+                                .arg(originalTarget->address)
+                                .arg(originalTarget->port);
+        }
+        return originalTarget;
+    }
+    if (!m_gameTunnel) {
+        m_gameTunnel =
+            std::make_unique<LocalGameServerTunnel>(m_sessionProxy, originalTarget->address, originalTarget->port, this);
+    }
+    if (!m_gameTunnel->isListening() && !m_gameTunnel->start()) {
+        if (tunnelLogOut) {
+            *tunnelLogOut = QStringLiteral("[Proxy Tunnel] Failed to start local game tunnel; using direct server address.");
+        }
+        return originalTarget;
+    }
+    auto tunneled = std::make_shared<MinecraftTarget>(*originalTarget);
+    tunneled->address = QStringLiteral("127.0.0.1");
+    tunneled->port = m_gameTunnel->listenPort();
+    if (tunnelLogOut) {
+        *tunnelLogOut = QStringLiteral("Routing game connection %1:%2 via %3 (local tunnel 127.0.0.1:%4)")
+                            .arg(originalTarget->address)
+                            .arg(originalTarget->port)
+                            .arg(m_sessionProxy.sanitizedDisplay())
+                            .arg(tunneled->port);
+    }
+    return tunneled;
+}
+
 void LaunchTask::stopProxyRelay()
 {
     if (m_proxyRelay) {
         m_proxyRelay->stop();
         m_proxyRelay.reset();
+    }
+    if (m_gameTunnel) {
+        m_gameTunnel->stop();
+        m_gameTunnel.reset();
     }
 }
 

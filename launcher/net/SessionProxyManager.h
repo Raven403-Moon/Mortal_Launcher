@@ -10,7 +10,14 @@
 
 class QTcpServer;
 
+enum class ProxyProtocol {
+    Auto = 0,
+    Socks5 = 1,
+    Http = 2,
+};
+
 struct CustomProxySpec {
+    ProxyProtocol protocol = ProxyProtocol::Auto;
     QString host;
     quint16 port = 1080;
     QString username;
@@ -19,6 +26,7 @@ struct CustomProxySpec {
     bool isValid() const { return !host.trimmed().isEmpty() && port > 0; }
     bool hasAuth() const { return !username.isEmpty() || !password.isEmpty(); }
 
+    QString protocolName() const;
     QString sanitizedDisplay() const;
     QString toLine(bool includeCredentials = false) const;
 
@@ -28,7 +36,8 @@ struct CustomProxySpec {
 
     bool operator==(const CustomProxySpec& other) const
     {
-        return host == other.host && port == other.port && username == other.username && password == other.password;
+        return protocol == other.protocol && host == other.host && port == other.port && username == other.username &&
+               password == other.password;
     }
 };
 
@@ -60,7 +69,31 @@ class LocalSocks5Relay : public QObject {
     QTcpServer* m_server = nullptr;
 };
 
+class LocalGameServerTunnel : public QObject {
+    Q_OBJECT
+
+   public:
+    LocalGameServerTunnel(const CustomProxySpec& upstream, QString targetHost, quint16 targetPort, QObject* parent = nullptr);
+    ~LocalGameServerTunnel() override;
+
+    bool start();
+    void stop();
+    bool isListening() const;
+    quint16 listenPort() const;
+
+   private slots:
+    void onNewConnection();
+
+   private:
+    CustomProxySpec m_upstream;
+    QString m_targetHost;
+    quint16 m_targetPort = 25565;
+    QTcpServer* m_server = nullptr;
+};
+
 namespace SessionProxyManager {
+
+bool isLocalTargetHost(const QString& host);
 
 QList<ProxyProbeResult> probeAndSortSync(const QList<CustomProxySpec>& proxies,
                                          const QString& targetHost = QString(),
