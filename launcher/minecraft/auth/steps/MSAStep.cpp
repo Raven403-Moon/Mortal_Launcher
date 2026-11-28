@@ -114,8 +114,10 @@ class LoggingOAuthHttpServerReplyHandler final : public QOAuthHttpServerReplyHan
 MSAStep::MSAStep(AccountData* data, bool silent) : AuthStep(data), m_silent(silent)
 {
     m_clientId = APPLICATION->getMSAClientID();
-    if (QCoreApplication::applicationFilePath().startsWith("/tmp/.mount_") || APPLICATION->isPortable() || !isSchemeHandlerRegistered())
-
+    // Upstream Prism Launcher's Azure app whitelists prismlauncher:// and http://localhost, not mortallauncher://.
+    const bool useLoopbackForUpstreamClient = (m_clientId == QStringLiteral("c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb"));
+    if (QCoreApplication::applicationFilePath().startsWith("/tmp/.mount_") || APPLICATION->isPortable() ||
+        useLoopbackForUpstreamClient || !isSchemeHandlerRegistered())
     {
         auto replyHandler = new LoggingOAuthHttpServerReplyHandler(this);
         replyHandler->setCallbackText(QString(R"XXX(
