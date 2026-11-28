@@ -61,8 +61,14 @@ void PrepareSessionOverlay::executeTask()
         app->icons()->saveIcon(instance->iconKey(), FS::PathCombine(m_sessionGameRoot, "icon.png"), "PNG");
     }
 
-    const QStringList sharedDirs = { "mods",        "coremods",   "nilmods",   "resourcepacks", "texturepacks",
-                                     "shaderpacks", "datapacks",  "resources", "screenshots",   "saves" };
+    const bool isolateSaves = m_isolateSaves || (m_parent && m_parent->isolateSaves());
+    QStringList sharedDirs = { "mods",       "coremods",   "nilmods",   "resourcepacks", "texturepacks",
+                               "shaderpacks", "datapacks",  "resources", "screenshots" };
+    if (!isolateSaves) {
+        sharedDirs.append(QStringLiteral("saves"));
+    } else {
+        FS::ensureFolderPathExists(FS::PathCombine(m_sessionGameRoot, "saves"));
+    }
     for (const QString& dirName : sharedDirs) {
         const QString srcPath = FS::PathCombine(m_masterGameRoot, dirName);
         if (!QFileInfo::exists(srcPath) || !QFileInfo(srcPath).isDir()) {

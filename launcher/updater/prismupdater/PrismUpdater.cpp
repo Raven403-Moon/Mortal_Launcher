@@ -101,9 +101,23 @@ PrismUpdaterApp::PrismUpdaterApp(int& argc, char** argv) : QApplication(argc, ar
           { { "S", "select-ui" }, tr("Select the version to install with a GUI.") },
           { { "D", "allow-downgrade" }, tr("Allow the updater to downgrade to previous versions.") } });
 
-    parser.addHelpOption();
-    parser.addVersionOption();
-    parser.process(arguments());
+    auto helpOpt = parser.addHelpOption();
+    auto versionOpt = parser.addVersionOption();
+    if (!parser.parse(arguments())) {
+        std::cerr << qPrintable(parser.errorText()) << std::endl;
+        m_status = Failed;
+        return;
+    }
+    if (parser.isSet(versionOpt)) {
+        std::cout << qPrintable(applicationName() + " " + applicationVersion()) << std::endl;
+        std::cout.flush();
+        ::exit(0);
+    }
+    if (parser.isSet(helpOpt)) {
+        std::cout << qPrintable(parser.helpText()) << std::endl;
+        std::cout.flush();
+        ::exit(0);
+    }
 
     logToConsole = parser.isSet("debug");
 
@@ -493,6 +507,12 @@ void PrismUpdaterApp::moveAndFinishUpdate(QDir target)
 {
     logUpdate("Finishing update process");
 
+    const QFileInfo targetInfo(target.absolutePath());
+    if (!targetInfo.exists() || !targetInfo.isDir()) {
+        return showFatalErrorMessage(tr("Invalid Update Target"),
+                                     tr("The target installation directory does not exist: %1").arg(target.absolutePath()));
+    }
+
     logUpdate("Waiting 2 seconds for resources to free");
     this->thread()->sleep(2);
 
@@ -509,7 +529,15 @@ void PrismUpdaterApp::moveAndFinishUpdate(QDir target)
             auto contents = QString::fromUtf8(FS::read(manifest.absoluteFilePath()));
             auto files = contents.split('\n');
             for (auto file : files) {
-                file_list.append(file.trimmed());
+                const QString entry = file.trimmed();
+                if (entry.isEmpty() || entry.contains(QStringLiteral("..")) || entry.startsWith('/') || entry.startsWith('\\') ||
+                    entry.contains(':')) {
+                    if (!entry.isEmpty()) {
+                        logUpdate(tr("Ignoring unsafe manifest entry: %1").arg(entry));
+                    }
+                    continue;
+                }
+                file_list.append(entry);
             }
         } catch (FS::FileSystemException&) {
         }
@@ -535,9 +563,19 @@ void PrismUpdaterApp::moveAndFinishUpdate(QDir target)
 
     logUpdate(tr("Installing from %1").arg(m_rootPath));
 
-    auto copy = [this, app_dir, target](QString to_install_file) {
-        auto rel_path = app_dir.relativeFilePath(to_install_file);
-        auto install_path = FS::PathCombine(target.absolutePath(), rel_path);
+    const QString canonicalTargetRoot = QDir::cleanPath(target.absolutePath());
+    auto copy = [this, app_dir, target, canonicalTargetRoot](QString to_install_file) {
+        auto rel_path = QDir::cleanPath(app_dir.relativeFilePath(to_install_file));
+        if (rel_path.isEmpty() || rel_path == QStringLiteral(".") || rel_path.startsWith(QStringLiteral("..")) ||
+            QDir::isAbsolutePath(rel_path)) {
+            logUpdate(tr("Skipping out-of-bounds update path: %1").arg(to_install_file));
+            return true;
+        }
+        auto install_path = QDir::cleanPath(FS::PathCombine(canonicalTargetRoot, rel_path));
+        if (!install_path.startsWith(canonicalTargetRoot + QLatin1Char('/')) && install_path != canonicalTargetRoot) {
+            logUpdate(tr("Refusing path outside install target: %1").arg(install_path));
+            return true;
+        }
         logUpdate(tr("Installing %1 from %2").arg(install_path).arg(to_install_file));
         FS::ensureFilePathExists(install_path);
         auto result = FS::copy(to_install_file, install_path).overwrite(true)();
@@ -761,9 +799,32 @@ void PrismUpdaterApp::performUpdate(const GitHubRelease& release)
 
 QFileInfo PrismUpdaterApp::downloadAsset(const GitHubReleaseAsset& asset)
 {
-    auto temp_dir = QDir::tempPath();
+    if (asset.size <= 0) {
+        qWarning() << "Rejecting release asset with invalid size:" << asset.name << asset.size;
+        return {};
+    }
+
     auto file_url = QUrl(asset.browser_download_url);
-    auto out_file_path = FS::PathCombine(temp_dir, file_url.fileName());
+    const QString scheme = file_url.scheme().toLower();
+    const QString host = file_url.host().toLower();
+    const bool allowedHost =
+        host == QStringLiteral("github.com") || host == QStringLiteral("release-assets.githubusercontent.com") ||
+        host == QStringLiteral("objects.githubusercontent.com") || host == QStringLiteral("codeload.github.com") ||
+        host.endsWith(QStringLiteral(".githubusercontent.com"));
+    if (!file_url.isValid() || scheme != QStringLiteral("https") || !allowedHost) {
+        qWarning() << "Rejecting untrusted asset download URL:" << asset.browser_download_url;
+        return {};
+    }
+
+    const QString fileName = QFileInfo(file_url.path()).fileName();
+    if (fileName.isEmpty() || fileName == QStringLiteral(".") || fileName == QStringLiteral("..") || fileName.contains('/') ||
+        fileName.contains('\\')) {
+        qWarning() << "Rejecting unsafe asset filename:" << fileName;
+        return {};
+    }
+
+    auto temp_dir = QDir::tempPath();
+    auto out_file_path = FS::PathCombine(temp_dir, fileName);
 
     qDebug() << "downloading" << file_url << "to" << out_file_path;
     auto download = Net::Download::makeFile(file_url, out_file_path);
@@ -962,7 +1023,15 @@ void PrismUpdaterApp::backupAppDir()
             auto contents = QString::fromUtf8(FS::read(manifest.absoluteFilePath()));
             auto files = contents.split('\n');
             for (auto file : files) {
-                file_list.append(file.trimmed());
+                const QString entry = file.trimmed();
+                if (entry.isEmpty() || entry.contains(QStringLiteral("..")) || entry.startsWith('/') || entry.startsWith('\\') ||
+                    entry.contains(':')) {
+                    if (!entry.isEmpty()) {
+                        logUpdate(tr("Ignoring unsafe manifest entry: %1").arg(entry));
+                    }
+                    continue;
+                }
+                file_list.append(entry);
             }
         } catch (FS::FileSystemException&) {
         }
@@ -973,11 +1042,12 @@ void PrismUpdaterApp::backupAppDir()
         if (BuildConfig.BUILD_ARTIFACT.toLower().contains("linux")) {
             file_list.append({ "PrismLauncher", "bin", "share", "lib" });
         } else {  // windows by process of elimination
+            const QString exePrefix = BuildConfig.LAUNCHER_APP_BINARY_NAME.isEmpty() ? QStringLiteral("mortallauncher") : BuildConfig.LAUNCHER_APP_BINARY_NAME;
             file_list.append({
                 "jars",
-                "prismlauncher.exe",
-                "prismlauncher_filelink.exe",
-                "prismlauncher_updater.exe",
+                exePrefix + ".exe",
+                exePrefix + "_filelink.exe",
+                exePrefix + "_updater.exe",
                 "qtlogging.ini",
                 "imageformats",
                 "iconengines",
@@ -985,7 +1055,8 @@ void PrismUpdaterApp::backupAppDir()
                 "styles",
                 "tls",
                 "qt.conf",
-                "Qt*.dll",
+                "*.dll",
+                "manifest.txt",
             });
         }
         logUpdate("manifest.txt empty or missing. making best guess at files to back up.");
@@ -1118,13 +1189,24 @@ bool PrismUpdaterApp::loadPrismVersionFromExe(const QString& exe_path)
 void PrismUpdaterApp::loadReleaseList()
 {
     auto github_repo = m_prismRepoUrl;
-    if (github_repo.host() != "github.com")
-        return fail("updating from a non github url is not supported");
+    if (!github_repo.isValid() || github_repo.scheme().toLower() != QStringLiteral("https") ||
+        github_repo.host().toLower() != QStringLiteral("github.com")) {
+        return fail("updating from a non-https or non-github url is not supported");
+    }
 
-    auto path_parts = github_repo.path().split('/');
-    path_parts.removeFirst();  // empty segment from leading /
-    auto repo_owner = path_parts.takeFirst();
-    auto repo_name = path_parts.takeFirst();
+    auto path_parts = github_repo.path().split('/', Qt::SkipEmptyParts);
+    if (path_parts.size() < 2) {
+        return fail("invalid github repository URL path for updater");
+    }
+    static const QRegularExpression s_repoSegmentRx(QStringLiteral("^[A-Za-z0-9_.-]+$"));
+    const QString repo_owner = path_parts.at(0);
+    QString repo_name = path_parts.at(1);
+    if (repo_name.endsWith(QStringLiteral(".git"), Qt::CaseInsensitive)) {
+        repo_name.chop(4);
+    }
+    if (!s_repoSegmentRx.match(repo_owner).hasMatch() || !s_repoSegmentRx.match(repo_name).hasMatch()) {
+        return fail("invalid github repository owner or name for updater");
+    }
     auto api_url = QString("https://api.github.com/repos/%1/%2/releases").arg(repo_owner, repo_name);
 
     qDebug() << "Fetching release list from" << api_url;

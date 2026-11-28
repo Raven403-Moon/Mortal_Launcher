@@ -394,6 +394,12 @@ void LaunchController::launchInstance()
     if (m_launcher->sessionIndex() > 0 && m_windowSizeOverride.isValid()) {
         m_launcher->setOverrideWindowSize(m_windowSizeOverride);
     }
+    if (m_maxMemOverrideMiB > 0) {
+        m_launcher->setOverrideMaxMemMiB(m_maxMemOverrideMiB);
+    }
+    if (m_isolateSaves) {
+        m_launcher->setIsolateSaves(true);
+    }
 
     const auto* console = qobject_cast<InstanceWindow*>(m_parentWidget);
     const auto showConsole = m_instance->settings()->get("ShowConsole").toBool();
@@ -517,5 +523,6 @@ bool LaunchController::abort(bool skipConfirmation)
             return false;
         }
     }
+    m_abortedByUser = true;
     return m_launcher->abort();
 }

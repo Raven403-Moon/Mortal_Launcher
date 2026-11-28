@@ -33,8 +33,8 @@ install
 /install-*
 /dist/
 /dist_*/
-MortalLauncher-Setup.exe
-MortalLauncher-Portable.zip
+MortalLauncher-*.exe
+MortalLauncher-*.zip
 
 # Ctags File
 tags
@@ -49,6 +49,7 @@ branding/
 secrets/
 .env
 .env.*
+GEMINI.md
 run/
 
 .cache/

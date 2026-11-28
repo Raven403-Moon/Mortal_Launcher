@@ -261,7 +261,7 @@ void PrismExternalUpdater::setUpdateCheckInterval(double seconds)
 void PrismExternalUpdater::setBetaAllowed(bool allowed)
 {
     priv->allowBeta = allowed;
-    priv->settings->setValue("auto_beta", allowed);
+    priv->settings->setValue("allow_beta", allowed);
     priv->settings->sync();
 }
 
@@ -357,7 +357,13 @@ void PrismExternalUpdater::performUpdate(const QString& versionTag) const
     exeName = QString("bin/%1").arg(exeName);
 #endif
 
-    QStringList args = { "--dir", priv->dataDir.absolutePath(), "--install-version", versionTag };
+    const QString cleanTag = versionTag.trimmed();
+    if (cleanTag.isEmpty() || cleanTag.startsWith('-') || cleanTag.contains('\n') || cleanTag.contains('\r')) {
+        qWarning() << "Refusing update launch with invalid version tag:" << versionTag;
+        return;
+    }
+
+    QStringList args = { "--dir", priv->dataDir.absolutePath(), "--install-version", cleanTag };
     if (priv->allowBeta) {
         args.append("--pre-release");
     }

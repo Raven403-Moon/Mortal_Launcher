@@ -163,6 +163,8 @@
 #endif
 
 #include "console/Console.h"
+#include "launch/MultiLaunchOptions.h"
+#include "ui/WindowTiler.h"
 
 #define STRINGIFY(x) #x
 #define TOSTRING(x) STRINGIFY(x)
@@ -328,10 +330,24 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
     // Has to be positional for some OS to handle that properly
     parser.addPositionalArgument("URL", "Import the resource(s) at the given URL(s) (same as -I / --import)", "[URL...]");
 
-    parser.addHelpOption();
-    parser.addVersionOption();
+    auto helpOpt = parser.addHelpOption();
+    auto versionOpt = parser.addVersionOption();
 
-    parser.process(arguments());
+    if (!parser.parse(arguments())) {
+        std::cerr << qPrintable(parser.errorText()) << std::endl;
+        m_status = Application::Failed;
+        return;
+    }
+    if (parser.isSet(versionOpt)) {
+        std::cout << qPrintable(applicationName() + " " + applicationVersion()) << std::endl;
+        fflush(stdout);
+        ::exit(0);
+    }
+    if (parser.isSet(helpOpt)) {
+        std::cout << qPrintable(parser.helpText()) << std::endl;
+        fflush(stdout);
+        ::exit(0);
+    }
 
     m_instanceIdToLaunch = parser.value("launch");
     m_serverToJoin = parser.value("server");
@@ -1532,6 +1548,21 @@ bool Application::launch(BaseInstance* instance,
                          const QString& offlineName,
                          const QSize& windowSizeOverride)
 {
+    return launchSession(instance, mode, std::move(targetToJoin), std::move(accountToUse), offlineName, windowSizeOverride, 0, false, 0,
+                         false);
+}
+
+bool Application::launchSession(BaseInstance* instance,
+                                LaunchMode mode,
+                                MinecraftTarget::Ptr targetToJoin,
+                                MinecraftAccountPtr accountToUse,
+                                const QString& offlineName,
+                                const QSize& windowSizeOverride,
+                                int maxMemOverrideMiB,
+                                bool isolateSaves,
+                                int autoRestartRemaining,
+                                bool autoTileBatch)
+{
     if (!instance) {
         return false;
     }
@@ -1545,6 +1576,9 @@ bool Application::launch(BaseInstance* instance,
             auto& extras = m_instanceExtras[instance->id()];
             window = extras.window;
             hasControllers = !extras.controllers.empty();
+            if (!hasControllers && !instance->isRunning()) {
+                extras.killAllInProgress = false;
+            }
         }
         if (!hasControllers && !instance->isRunning()) {
             instance->clearFinishedLaunchTasks();
@@ -1560,10 +1594,14 @@ bool Application::launch(BaseInstance* instance,
         controller->setInstance(instance);
         controller->setLaunchMode(mode);
         controller->setProfiler(profilers().value(instance->settings()->get("Profiler").toString(), nullptr).get());
-        controller->setTargetToJoin(targetToJoin);
-        controller->setAccountToUse(accountToUse);
+        controller->setTargetToJoin(std::move(targetToJoin));
+        controller->setAccountToUse(std::move(accountToUse));
         controller->setOfflineName(offlineName);
         controller->setWindowSizeOverride(windowSizeOverride);
+        controller->setMaxMemOverrideMiB(maxMemOverrideMiB);
+        controller->setIsolateSaves(isolateSaves);
+        controller->setAutoRestartRemaining(qBound(0, autoRestartRemaining, MultiLaunchOptions::kMaxAutoRestartAttempts));
+        controller->setAutoTileBatch(autoTileBatch);
         if (window) {
             controller->setParentWidget(window);
         } else if (m_mainWindow) {
@@ -1589,26 +1627,27 @@ bool Application::launch(BaseInstance* instance,
     return false;
 }
 
-bool Application::launchMultiple(BaseInstance* instance,
-                                 const QList<MinecraftAccountPtr>& accounts,
-                                 int copiesPerAccount,
-                                 LaunchMode mode,
-                                 int staggerDelayMs,
-                                 MinecraftTarget::Ptr targetToJoin,
-                                 const QString& offlineName,
-                                 bool autoNumberOfflineNames,
-                                 const QSize& windowSizeOverride)
+bool Application::launchMultiple(BaseInstance* instance, const MultiLaunchOptions& options)
 {
-    if (!instance || !instance->canLaunch() || m_updateRunning || copiesPerAccount <= 0) {
+    if (!instance || !instance->canLaunch() || m_updateRunning || options.copiesPerAccount <= 0) {
         return false;
     }
 
+    quint64 batchGen = 0;
     {
         QMutexLocker locker(&m_instanceExtrasMutex);
-        const bool hasControllers = !m_instanceExtras[instance->id()].controllers.empty();
+        auto& extras = m_instanceExtras[instance->id()];
+        const bool hasControllers = !extras.controllers.empty();
+        extras.killAllInProgress = false;
+        batchGen = ++extras.launchBatchGeneration;
         if (!hasControllers && !instance->isRunning()) {
             instance->clearFinishedLaunchTasks();
         }
+    }
+
+    MinecraftTarget::Ptr resolvedTarget = options.targetToJoin;
+    if (!resolvedTarget && !options.serverAddress.trimmed().isEmpty()) {
+        resolvedTarget = MultiLaunchOptions::parseServerTarget(options.serverAddress);
     }
 
     struct LaunchQueueItem {
@@ -1622,11 +1661,11 @@ bool Application::launchMultiple(BaseInstance* instance,
 
     auto enqueueAccount = [&](const MinecraftAccountPtr& acc) {
         const bool usesOfflineOrDemoName =
-            (mode == LaunchMode::Offline || mode == LaunchMode::Demo || (acc && acc->accountType() == AccountType::Offline));
+            (options.mode == LaunchMode::Offline || options.mode == LaunchMode::Demo || (acc && acc->accountType() == AccountType::Offline));
         QString baseName;
         if (usesOfflineOrDemoName) {
-            if (!offlineName.isEmpty()) {
-                baseName = offlineName;
+            if (!options.offlineName.isEmpty()) {
+                baseName = options.offlineName;
             } else if (acc && !acc->profileName().isEmpty()) {
                 baseName = acc->profileName();
             } else {
@@ -1637,13 +1676,13 @@ bool Application::launchMultiple(BaseInstance* instance,
         launchQueue.append({ acc, baseName, usesOfflineOrDemoName });
     };
 
-    if (accounts.isEmpty() || mode == LaunchMode::Demo) {
-        for (int c = 0; c < copiesPerAccount; ++c) {
+    if (options.accounts.isEmpty() || options.mode == LaunchMode::Demo) {
+        for (int c = 0; c < options.copiesPerAccount; ++c) {
             enqueueAccount(nullptr);
         }
     } else {
-        for (const auto& account : accounts) {
-            for (int c = 0; c < copiesPerAccount; ++c) {
+        for (const auto& account : options.accounts) {
+            for (int c = 0; c < options.copiesPerAccount; ++c) {
                 enqueueAccount(account);
             }
         }
@@ -1659,12 +1698,16 @@ bool Application::launchMultiple(BaseInstance* instance,
 
     QHash<QString, int> baseNameSeq;
     const QString instId = instance->id();
+    const int restartBudget = options.autoRestartOnCrash ? MultiLaunchOptions::kMaxAutoRestartAttempts : 0;
+    const int maxMemMiB = options.maxMemOverrideMiB;
+    const bool isolateSaves = options.isolateSaves;
+    const bool autoTile = options.autoTileWindows;
     bool firstStarted = true;
     for (int i = 0; i < launchQueue.size(); ++i) {
         const auto& item = launchQueue.at(i);
-        QString resolvedName = offlineName;
+        QString resolvedName = options.offlineName;
         if (item.resolveOfflineName) {
-            if (autoNumberOfflineNames && baseNameCounts.value(item.baseName) > 1) {
+            if (options.autoNumberOfflineNames && baseNameCounts.value(item.baseName) > 1) {
                 const int seq = ++baseNameSeq[item.baseName];
                 const QString suffix = QString("_%1").arg(seq);
                 const int maxBaseLen = qMax(1, 16 - static_cast<int>(suffix.length()));
@@ -1675,17 +1718,141 @@ bool Application::launchMultiple(BaseInstance* instance,
         }
 
         const auto acc = item.account;
-        if (i == 0 || staggerDelayMs <= 0) {
-            firstStarted &= launch(instance, mode, targetToJoin, acc, resolvedName, windowSizeOverride);
+        if (i == 0 || options.staggerDelayMs <= 0) {
+            firstStarted &= launchSession(instance, options.mode, resolvedTarget, acc, resolvedName, options.windowSizeOverride,
+                                          maxMemMiB, isolateSaves, restartBudget, autoTile);
         } else {
-            QTimer::singleShot(i * staggerDelayMs, this, [this, instId, mode, targetToJoin, acc, resolvedName, windowSizeOverride] {
-                if (auto* targetInst = instances() ? instances()->getInstanceById(instId) : nullptr) {
-                    launch(targetInst, mode, targetToJoin, acc, resolvedName, windowSizeOverride);
-                }
-            });
+            const auto windowSize = options.windowSizeOverride;
+            const auto mode = options.mode;
+            QTimer::singleShot(i * options.staggerDelayMs, this,
+                               [this, instId, batchGen, mode, resolvedTarget, acc, resolvedName, windowSize, maxMemMiB, isolateSaves,
+                                restartBudget, autoTile] {
+                                   {
+                                       QMutexLocker locker(&m_instanceExtrasMutex);
+                                       auto it = m_instanceExtras.find(instId);
+                                       if (it != m_instanceExtras.end() &&
+                                           (it->second.killAllInProgress || it->second.launchBatchGeneration != batchGen)) {
+                                           return;
+                                       }
+                                   }
+                                   if (auto* targetInst = instances() ? instances()->getInstanceById(instId) : nullptr) {
+                                       launchSession(targetInst, mode, resolvedTarget, acc, resolvedName, windowSize, maxMemMiB,
+                                                     isolateSaves, restartBudget, autoTile);
+                                   }
+                               });
         }
     }
+
+    if (autoTile) {
+        scheduleAutoTileForInstance(instId, true);
+    }
+
     return firstStarted;
+}
+
+bool Application::launchMultiple(BaseInstance* instance,
+                                 const QList<MinecraftAccountPtr>& accounts,
+                                 int copiesPerAccount,
+                                 LaunchMode mode,
+                                 int staggerDelayMs,
+                                 MinecraftTarget::Ptr targetToJoin,
+                                 const QString& offlineName,
+                                 bool autoNumberOfflineNames,
+                                 const QSize& windowSizeOverride)
+{
+    MultiLaunchOptions opts;
+    opts.accounts = accounts;
+    opts.copiesPerAccount = copiesPerAccount;
+    opts.mode = mode;
+    opts.staggerDelayMs = staggerDelayMs;
+    opts.targetToJoin = std::move(targetToJoin);
+    opts.offlineName = offlineName;
+    opts.autoNumberOfflineNames = autoNumberOfflineNames;
+    opts.windowSizeOverride = windowSizeOverride;
+    return launchMultiple(instance, opts);
+}
+
+int Application::tileInstanceWindows(BaseInstance* instance)
+{
+    if (!instance) {
+        return 0;
+    }
+    QList<qint64> activePids;
+    const auto tasks = instance->activeLaunchTasks();
+    for (LaunchTask* task : tasks) {
+        if (task && task->pid() > 0) {
+            activePids.append(task->pid());
+        }
+    }
+    return WindowTiler::tileWindowsForPids(activePids);
+}
+
+void Application::scheduleAutoTileForInstance(const QString& instanceId, bool resetAttempts)
+{
+    if (instanceId.isEmpty()) {
+        return;
+    }
+    {
+        QMutexLocker locker(&m_instanceExtrasMutex);
+        auto& extras = m_instanceExtras[instanceId];
+        if (resetAttempts) {
+            extras.autoTileAttempts = 0;
+            extras.lastTiledPids.clear();
+        }
+    }
+
+    QTimer::singleShot(1500, this, [this, instanceId] {
+        BaseInstance* inst = instances() ? instances()->getInstanceById(instanceId) : nullptr;
+        if (!inst) {
+            return;
+        }
+
+        QList<qint64> mappedPids;
+        bool hasPendingWindow = false;
+        bool hasActiveControllers = false;
+        const auto activeTasks = inst->activeLaunchTasks();
+        for (LaunchTask* task : activeTasks) {
+            if (!task) {
+                continue;
+            }
+            const qint64 pid = task->pid();
+            if (pid > 0 && WindowTiler::hasWindowForPid(pid)) {
+                mappedPids.append(pid);
+            } else if (task->isSessionActive()) {
+                hasPendingWindow = true;
+            }
+        }
+
+        bool shouldTileNow = false;
+        bool shouldRetry = false;
+        {
+            QMutexLocker locker(&m_instanceExtrasMutex);
+            auto it = m_instanceExtras.find(instanceId);
+            if (it == m_instanceExtras.end()) {
+                return;
+            }
+            auto& extras = it->second;
+            hasActiveControllers = !extras.controllers.empty();
+            extras.autoTileAttempts += 1;
+
+            if (!mappedPids.isEmpty() && mappedPids != extras.lastTiledPids) {
+                shouldTileNow = true;
+                extras.lastTiledPids = mappedPids;
+            }
+
+            if ((hasPendingWindow || (hasActiveControllers && mappedPids.isEmpty())) && extras.autoTileAttempts < 16 &&
+                !extras.killAllInProgress) {
+                shouldRetry = true;
+            }
+        }
+
+        if (shouldTileNow) {
+            WindowTiler::tileWindowsForPids(mappedPids);
+        }
+        if (shouldRetry) {
+            scheduleAutoTileForInstance(instanceId, false);
+        }
+    });
 }
 
 bool Application::kill(BaseInstance* instance)
@@ -1723,6 +1890,12 @@ bool Application::kill(BaseInstance* instance)
                             ->exec();
         if (response != QMessageBox::Yes) {
             return false;
+        }
+        {
+            QMutexLocker locker(&m_instanceExtrasMutex);
+            auto& extras = m_instanceExtras[instance->id()];
+            extras.killAllInProgress = true;
+            ++extras.launchBatchGeneration;
         }
         bool allSucceeded = true;
         for (auto* ctrl : toAbort) {
@@ -1807,24 +1980,88 @@ void Application::controllerFinished()
         return;
     auto id = controller->id();
 
-    QMutexLocker locker(&m_instanceExtrasMutex);
-    auto& extras = m_instanceExtras.at(id);
+    bool wasSuccessful = false;
+    bool noMoreControllers = false;
+    bool autoCloseConsole = false;
+    InstanceWindow* windowToClose = nullptr;
 
-    const bool wasSuccessful = controller->wasSuccessful();
-    auto it = std::find_if(extras.controllers.begin(), extras.controllers.end(),
-                           [controller](const std::unique_ptr<LaunchController>& item) { return item.get() == controller; });
-    if (it != extras.controllers.end()) {
-        extras.controllers.erase(it);
+    bool restartScheduled = false;
+    LaunchMode restartMode = LaunchMode::Normal;
+    MinecraftTarget::Ptr restartTarget;
+    MinecraftAccountPtr restartAccount;
+    QString restartOfflineName;
+    QSize restartWindowSize;
+    int restartMaxMemMiB = 0;
+    bool restartIsolateSaves = false;
+    int restartRemaining = 0;
+    bool restartAutoTile = false;
+
+    {
+        QMutexLocker locker(&m_instanceExtrasMutex);
+        auto& extras = m_instanceExtras.at(id);
+
+        wasSuccessful = controller->wasSuccessful();
+        autoCloseConsole = controller->instance() && controller->instance()->settings()->get("AutoCloseConsole").toBool();
+
+        const bool crashedAfterLaunch = !wasSuccessful && !controller->wasAbortedByUser() && controller->launchTask() &&
+                                        controller->launchTask()->hadGameProcessStarted() &&
+                                        controller->launchTask()->launchState() != LaunchTask::Aborted;
+        if (crashedAfterLaunch && controller->autoRestartRemaining() > 0 && !extras.killAllInProgress && !m_updateRunning) {
+            restartScheduled = true;
+            restartMode = controller->launchMode();
+            restartTarget = controller->targetToJoin();
+            restartAccount = controller->accountToUse();
+            restartOfflineName = controller->offlineName();
+            restartWindowSize = controller->windowSizeOverride();
+            restartMaxMemMiB = controller->maxMemOverrideMiB();
+            restartIsolateSaves = controller->isolateSaves();
+            restartRemaining = controller->autoRestartRemaining() - 1;
+            restartAutoTile = controller->autoTileBatch();
+        }
+
+        auto it = std::find_if(extras.controllers.begin(), extras.controllers.end(),
+                               [controller](const std::unique_ptr<LaunchController>& item) { return item.get() == controller; });
+        if (it != extras.controllers.end()) {
+            extras.controllers.erase(it);
+        }
+        noMoreControllers = extras.controllers.empty();
+        if (noMoreControllers) {
+            extras.killAllInProgress = false;
+        }
+        windowToClose = extras.window;
     }
-    const bool noMoreControllers = extras.controllers.empty();
 
     // on success, close console only when all sessions of this instance have exited
-    if (noMoreControllers && wasSuccessful && controller->instance()->settings()->get("AutoCloseConsole").toBool()) {
-        if (extras.window) {
-            QMetaObject::invokeMethod(extras.window, &QWidget::close, Qt::QueuedConnection);
-        }
+    if (noMoreControllers && wasSuccessful && autoCloseConsole && windowToClose) {
+        QMetaObject::invokeMethod(windowToClose, &QWidget::close, Qt::QueuedConnection);
     }
+
     subRunningInstance();
+
+    if (restartScheduled) {
+        qWarning() << "Scheduling auto-restart for crashed session on instance" << id << "remaining retries:" << restartRemaining;
+        QTimer::singleShot(1500, this,
+                           [this, id, restartMode, restartTarget, restartAccount, restartOfflineName, restartWindowSize, restartMaxMemMiB,
+                            restartIsolateSaves, restartRemaining, restartAutoTile] {
+                               if (m_updateRunning) {
+                                   return;
+                               }
+                               BaseInstance* targetInst = instances() ? instances()->getInstanceById(id) : nullptr;
+                               if (!targetInst) {
+                                   return;
+                               }
+                               const bool launched = launchSession(targetInst, restartMode, restartTarget, restartAccount,
+                                                                   restartOfflineName, restartWindowSize, restartMaxMemMiB,
+                                                                   restartIsolateSaves, restartRemaining, restartAutoTile);
+                               if (launched && restartAutoTile) {
+                                   scheduleAutoTileForInstance(id, false);
+                               } else if (!launched && shouldExitNow()) {
+                                   m_status = Failed;
+                                   exit(1);
+                               }
+                           });
+        return;
+    }
 
     // quit when there are no more windows.
     if (shouldExitNow()) {

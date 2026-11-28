@@ -94,7 +94,7 @@ void LauncherPartLaunch::executeTask()
 
     m_launchScript = instance->createLaunchScript(m_session, m_targetToJoin, m_parent->effectiveGameRoot(), m_parent->sessionLabel(),
                                                   m_parent->overrideWindowSize());
-    QStringList args = instance->javaArguments();
+    QStringList args = instance->javaArguments(m_parent ? m_parent->overrideMaxMemMiB() : 0);
     QString allArgs = args.join(" ");
     emit logLine("Java arguments:\n  " + m_parent->censorPrivateInfo(allArgs) + "\n", MessageLevel::Launcher);
 

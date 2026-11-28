@@ -135,7 +135,7 @@ class MinecraftInstance : public BaseInstance {
                                const QString& sessionLabel = QString(),
                                const QSize& windowSizeOverride = QSize());
     /// get arguments passed to java
-    QStringList javaArguments();
+    QStringList javaArguments(int overrideMaxMemMiB = 0);
     QString getLauncher();
     bool shouldApplyOnlineFixes();
 

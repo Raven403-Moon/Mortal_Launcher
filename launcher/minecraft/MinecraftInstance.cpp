@@ -78,6 +78,7 @@
 #include "java/JavaUtils.h"
 
 #include "icons/IconList.h"
+#include "launch/MultiLaunchOptions.h"
 #include "minecraft/auth/AccountList.h"
 #include "ui/dialogs/MultiLaunchDialog.h"
 
@@ -346,8 +347,7 @@ void MinecraftInstance::populateLaunchMenu(QMenu* menu)
     connect(multiLaunch, &QAction::triggered, this, [this, menu] {
         MultiLaunchDialog dlg(this, menu->parentWidget());
         if (dlg.exec() == QDialog::Accepted) {
-            APPLICATION->launchMultiple(this, dlg.selectedAccounts(), dlg.copiesPerAccount(), dlg.selectedLaunchMode(),
-                                        dlg.staggerDelayMs(), nullptr, dlg.offlineName(), dlg.autoNumberOfflineNames());
+            APPLICATION->launchMultiple(this, dlg.options());
         }
     });
 
@@ -612,7 +612,7 @@ QStringList MinecraftInstance::extraArguments()
     return list;
 }
 
-QStringList MinecraftInstance::javaArguments()
+QStringList MinecraftInstance::javaArguments(int overrideMaxMemMiB)
 {
     QStringList args;
 
@@ -654,6 +654,10 @@ QStringList MinecraftInstance::javaArguments()
 
     int min = settings()->get("MinMemAlloc").toInt();
     int max = settings()->get("MaxMemAlloc").toInt();
+    if (overrideMaxMemMiB > 0) {
+        max = qMax(256, overrideMaxMemMiB);
+        min = qMin(min, max);
+    }
     if (min < max) {
         args << QString("-Xms%1m").arg(min);
         args << QString("-Xmx%1m").arg(max);

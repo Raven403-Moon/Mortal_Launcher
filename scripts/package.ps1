@@ -94,6 +94,11 @@ try {
 
     $deliverables = New-Object System.Collections.Generic.List[string]
 
+    # Write manifest.txt so the portable updater knows which runtime files belong to Mortal Launcher
+    $manifestEntries = @(Get-ChildItem -Path $stageDir -Force | Where-Object { $_.Name -ne "portable.txt" } | ForEach-Object { $_.Name })
+    $manifestEntries += "manifest.txt"
+    Set-Content -Path (Join-Path $stageDir "manifest.txt") -Value $manifestEntries -Encoding UTF8
+
     # Package Setup installer (default ON)
     if ($doSetup) {
         $makensisExe = Find-Tool "makensis" @(
@@ -104,7 +109,7 @@ try {
         if (-not $makensisExe) { throw "NSIS makensis.exe not found." }
 
         $nsiScript = Join-Path $buildDir "program_info\win_install.nsi"
-        $setupOut = Join-Path $outPath "MortalLauncher-Setup.exe"
+        $setupOut = Join-Path $outPath "MortalLauncher-Windows-MSVC-Setup.exe"
         $iconFile = Join-Path $repoRoot "program_info\mortallauncher.ico"
         if (-not (Test-Path $nsiScript)) { throw "NSIS script not found at $nsiScript" }
 
@@ -122,7 +127,7 @@ try {
     # Optional Portable package (folder + ZIP with portable.txt)
     if ($EnablePortable) {
         $portableDir = Join-Path $outPath "MortalLauncher-Portable"
-        $portableZip = Join-Path $outPath "MortalLauncher-Portable.zip"
+        $portableZip = Join-Path $outPath "MortalLauncher-Windows-MSVC-Portable.zip"
         Write-Host "[4/5] Creating Portable bundle: $portableZip..."
         New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
         Copy-Item -Path (Join-Path $stageDir "*") -Destination $portableDir -Recurse -Force

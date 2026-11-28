@@ -104,6 +104,7 @@
 #include "ui/dialogs/IconPickerDialog.h"
 #include "ui/dialogs/ImportResourceDialog.h"
 #include "ui/dialogs/MultiLaunchDialog.h"
+#include "launch/MultiLaunchOptions.h"
 #include "ui/dialogs/NewInstanceDialog.h"
 #include "ui/dialogs/NewsDialog.h"
 #include "ui/dialogs/ProgressDialog.h"
@@ -585,6 +586,23 @@ void MainWindow::showInstanceContextMenu(const QPoint& pos)
     }
     QMenu myMenu;
     myMenu.addActions(actions);
+    if (onInstance && m_selectedInstance && m_selectedInstance->canLaunch()) {
+        const auto presets = MultiLaunchPreset::loadPresets(m_selectedInstance->instanceRoot());
+        if (!presets.isEmpty()) {
+            auto* presetMenu = new QMenu(tr("Launch Preset"), &myMenu);
+            for (const MultiLaunchPreset& preset : presets) {
+                QAction* presetAct = presetMenu->addAction(preset.name);
+                connect(presetAct, &QAction::triggered, this, [this, preset] {
+                    if (m_selectedInstance && m_selectedInstance->canLaunch()) {
+                        APPLICATION->launchMultiple(m_selectedInstance, preset.toOptions(APPLICATION->accounts()));
+                    }
+                });
+            }
+            const int multiIdx = actions.indexOf(ui->actionMultiLaunchInstance);
+            QAction* beforeAct = (multiIdx >= 0 && multiIdx + 1 < actions.size()) ? actions.at(multiIdx + 1) : nullptr;
+            myMenu.insertMenu(beforeAct, presetMenu);
+        }
+    }
     /*
     if (onInstance)
         myMenu.setEnabled(m_selectedInstance->canLaunch());
@@ -1631,9 +1649,7 @@ void MainWindow::on_actionMultiLaunchInstance_triggered()
     }
     MultiLaunchDialog dlg(m_selectedInstance, this);
     if (dlg.exec() == QDialog::Accepted) {
-        APPLICATION->launchMultiple(m_selectedInstance, dlg.selectedAccounts(), dlg.copiesPerAccount(), dlg.selectedLaunchMode(),
-                                    dlg.staggerDelayMs(), nullptr, dlg.offlineName(), dlg.autoNumberOfflineNames(),
-                                    dlg.windowSizeOverride());
+        APPLICATION->launchMultiple(m_selectedInstance, dlg.options());
     }
 }
 

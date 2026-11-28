@@ -6,8 +6,12 @@
 #include <QListWidget>
 #include <QSlider>
 #include <QSpinBox>
+#include <QTemporaryDir>
 #include <QTest>
 
+#include "FileSystem.h"
+#include "minecraft/MinecraftInstance.h"
+#include "settings/INISettingsObject.h"
 #include "ui/dialogs/MultiLaunchDialog.h"
 
 class MultiLaunchDialogTest : public QObject {
@@ -86,6 +90,109 @@ class MultiLaunchDialogTest : public QObject {
         QVERIFY(accountList->isEnabled());
         QVERIFY(!offlineEdit->isEnabled());
         QVERIFY(!autoNumber->isEnabled());
+    }
+
+    void test_ramCapTogglesServerAndPresets()
+    {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+
+        auto globalSettings = std::make_unique<INISettingsObject>(FS::PathCombine(tempDir.path(), "global.cfg"));
+        globalSettings->registerSetting("ShowGameTime", false);
+        globalSettings->registerSetting("RecordGameTime", true);
+        globalSettings->registerSetting("PreLaunchCommand", "");
+        globalSettings->registerSetting("WrapperCommand", "");
+        globalSettings->registerSetting("PostExitCommand", "");
+        globalSettings->registerSetting("ShowConsole", false);
+        globalSettings->registerSetting("AutoCloseConsole", false);
+        globalSettings->registerSetting("ShowConsoleOnError", true);
+        globalSettings->registerSetting("LogPrePostOutput", true);
+        globalSettings->registerSetting("ConsoleMaxLines", 1000);
+        globalSettings->registerSetting("ConsoleOverflowStop", false);
+        globalSettings->registerSetting("JavaPath", "");
+        globalSettings->registerSetting("JvmArgs", "");
+        globalSettings->registerSetting("IgnoreJavaCompatibility", false);
+        globalSettings->registerSetting("JavaSignature", "");
+        globalSettings->registerSetting("JavaArchitecture", "");
+        globalSettings->registerSetting("JavaRealArchitecture", "");
+        globalSettings->registerSetting("JavaVersion", "");
+        globalSettings->registerSetting("JavaVendor", "");
+        globalSettings->registerSetting("LaunchMaximized", false);
+        globalSettings->registerSetting("MinecraftWinWidth", 854);
+        globalSettings->registerSetting("MinecraftWinHeight", 480);
+        globalSettings->registerSetting("MinMemAlloc", 512);
+        globalSettings->registerSetting("MaxMemAlloc", 4096);
+        globalSettings->registerSetting("PermGen", 128);
+        globalSettings->registerSetting("LowMemWarning", true);
+        globalSettings->registerSetting("UseNativeOpenAL", false);
+        globalSettings->registerSetting("CustomOpenALPath", "");
+        globalSettings->registerSetting("UseNativeGLFW", false);
+        globalSettings->registerSetting("CustomGLFWPath", "");
+        globalSettings->registerSetting("EnableFeralGamemode", false);
+        globalSettings->registerSetting("EnableMangoHud", false);
+        globalSettings->registerSetting("UseDiscreteGpu", false);
+        globalSettings->registerSetting("UseZink", false);
+        globalSettings->registerSetting("CloseAfterLaunch", false);
+        globalSettings->registerSetting("QuitAfterGameStop", false);
+        globalSettings->registerSetting("OnlineFixes", false);
+        globalSettings->registerSetting("Env", "{}");
+
+        const QString instRoot = FS::PathCombine(tempDir.path(), "dlg_inst");
+        QVERIFY(FS::ensureFolderPathExists(instRoot));
+        auto instSettings = std::make_unique<INISettingsObject>(FS::PathCombine(instRoot, "instance.cfg"));
+        MinecraftInstance inst(globalSettings.get(), std::move(instSettings), instRoot);
+
+        // Save a preset on disk and verify MultiLaunchDialog loads & applies it cleanly.
+        MultiLaunchPreset preset;
+        preset.name = QStringLiteral("Arena-4");
+        preset.copiesPerAccount = 4;
+        preset.mode = LaunchMode::Demo;
+        preset.serverAddress = QStringLiteral("arena.example.org:25565");
+        preset.windowSizeOverride = QSize(640, 360);
+        preset.maxMemOverrideMiB = 1024;
+        preset.isolateSaves = true;
+        preset.autoTileWindows = true;
+        preset.autoRestartOnCrash = true;
+        QVERIFY(MultiLaunchPreset::savePresets(instRoot, { preset }));
+
+        MultiLaunchDialog dlg(&inst);
+        auto* presetCombo = dlg.findChild<QComboBox*>("presetCombo");
+        auto* serverEdit = dlg.findChild<QLineEdit*>("serverEdit");
+        auto* autoCapCheck = dlg.findChild<QCheckBox*>("autoCapRamCheck");
+        auto* ramCapSpin = dlg.findChild<QSpinBox*>("ramCapSpin");
+        auto* isolateCheck = dlg.findChild<QCheckBox*>("isolateSavesCheck");
+        auto* tileCheck = dlg.findChild<QCheckBox*>("autoTileCheck");
+        auto* restartCheck = dlg.findChild<QCheckBox*>("autoRestartCheck");
+
+        QVERIFY(presetCombo != nullptr);
+        QVERIFY(serverEdit != nullptr);
+        QVERIFY(autoCapCheck != nullptr);
+        QVERIFY(ramCapSpin != nullptr);
+        QVERIFY(isolateCheck != nullptr);
+        QVERIFY(tileCheck != nullptr);
+        QVERIFY(restartCheck != nullptr);
+
+        const int arenaIdx = presetCombo->findData(QStringLiteral("Arena-4"));
+        QVERIFY(arenaIdx > 0);
+        presetCombo->setCurrentIndex(arenaIdx);
+
+        QCOMPARE(dlg.copiesPerAccount(), 4);
+        QCOMPARE(dlg.selectedLaunchMode(), LaunchMode::Demo);
+        QCOMPARE(dlg.serverAddress(), QStringLiteral("arena.example.org:25565"));
+        QCOMPARE(dlg.windowSizeOverride(), QSize(640, 360));
+        QCOMPARE(dlg.maxMemOverrideMiB(), 1024);
+        QVERIFY(dlg.isolateSaves());
+        QVERIFY(dlg.autoTileWindows());
+        QVERIFY(dlg.autoRestartOnCrash());
+
+        const MultiLaunchOptions opts = dlg.options();
+        QVERIFY(opts.targetToJoin != nullptr);
+        QCOMPARE(opts.targetToJoin->address, QStringLiteral("arena.example.org"));
+        QCOMPARE(opts.targetToJoin->port, quint16(25565));
+
+        autoCapCheck->setChecked(false);
+        QCOMPARE(dlg.maxMemOverrideMiB(), 0);
+        QVERIFY(!ramCapSpin->isEnabled());
     }
 };
 

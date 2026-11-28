@@ -70,6 +70,25 @@ class LaunchController : public Task {
     void setAccountToUse(MinecraftAccountPtr accountToUse) { m_accountToUse = std::move(accountToUse); }
 
     void setWindowSizeOverride(const QSize& size) { m_windowSizeOverride = size; }
+    QSize windowSizeOverride() const { return m_windowSizeOverride; }
+
+    void setMaxMemOverrideMiB(int maxMemMiB) { m_maxMemOverrideMiB = maxMemMiB; }
+    int maxMemOverrideMiB() const { return m_maxMemOverrideMiB; }
+
+    void setIsolateSaves(bool isolate) { m_isolateSaves = isolate; }
+    bool isolateSaves() const { return m_isolateSaves; }
+
+    void setAutoRestartRemaining(int remaining) { m_autoRestartRemaining = remaining; }
+    int autoRestartRemaining() const { return m_autoRestartRemaining; }
+
+    void setAutoTileBatch(bool autoTile) { m_autoTileBatch = autoTile; }
+    bool autoTileBatch() const { return m_autoTileBatch; }
+
+    LaunchMode launchMode() const { return m_wantedLaunchMode; }
+    QString offlineName() const { return m_offlineName; }
+    MinecraftTarget::Ptr targetToJoin() const { return m_targetToJoin; }
+    MinecraftAccountPtr accountToUse() const { return m_accountToUse; }
+    bool wasAbortedByUser() const { return m_abortedByUser; }
 
     QString id() const { return m_instance->id(); }
 
@@ -107,4 +126,9 @@ class LaunchController : public Task {
     LaunchTask* m_launcher = nullptr;
     MinecraftTarget::Ptr m_targetToJoin = nullptr;
     QSize m_windowSizeOverride;
+    int m_maxMemOverrideMiB = 0;
+    bool m_isolateSaves = false;
+    int m_autoRestartRemaining = 0;
+    bool m_autoTileBatch = false;
+    bool m_abortedByUser = false;
 };

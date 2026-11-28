@@ -12,7 +12,7 @@ set(Launcher_CommonName "MortalLauncher")
 set(Launcher_DisplayName "Mortal Launcher")
 set(Launcher_AppID "org.mortallauncher.MortalLauncher")
 set(Launcher_Domain "mortallauncher.local")
-set(Launcher_Git "https://github.com/PrismLauncher/PrismLauncher")
+set(Launcher_Git "https://github.com/Raven403-Moon/Mortal_Launcher")
 set(Launcher_SourceBinaryName "prismlauncher")
 set(Launcher_SourceAppID "org.prismlauncher.PrismLauncher")
 

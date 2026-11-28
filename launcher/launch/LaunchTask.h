@@ -38,6 +38,7 @@
 #pragma once
 #include <QObjectPtr.h>
 #include <minecraft/MinecraftInstance.h>
+#include <QDateTime>
 #include <QProcess>
 #include <QSize>
 #include <QTimer>
@@ -88,12 +89,28 @@ class LaunchTask : public Task {
     void setOverrideWindowSize(const QSize& size) { m_overrideWindowSize = size; }
     QSize overrideWindowSize() const { return m_overrideWindowSize; }
 
+    void setOverrideMaxMemMiB(int maxMemMiB) { m_overrideMaxMemMiB = maxMemMiB; }
+    int overrideMaxMemMiB() const { return m_overrideMaxMemMiB; }
+
+    void setIsolateSaves(bool isolate) { m_isolateSaves = isolate; }
+    bool isolateSaves() const { return m_isolateSaves; }
+
     QString defaultSessionLogPath() const;
     bool writeSessionLog(const QString& targetFilePath = QString()) const;
 
-    void setPid(qint64 pid) { m_pid = pid; }
+    void setPid(qint64 pid)
+    {
+        m_pid = pid;
+        if (pid > 0) {
+            m_gameStarted = true;
+        }
+    }
 
-    qint64 pid() { return m_pid; }
+    qint64 pid() const { return m_pid; }
+    State launchState() const { return state; }
+    bool hadGameProcessStarted() const { return m_gameStarted; }
+    QDateTime startedAt() const { return m_startedAt; }
+    qint64 elapsedSeconds() const;
 
     /**
      * @brief prepare the process for launch (for multi-stage launch)
@@ -168,5 +185,10 @@ class LaunchTask : public Task {
     QString m_effectiveGameRoot;
     QString m_effectiveNativePath;
     QSize m_overrideWindowSize;
+    int m_overrideMaxMemMiB = 0;
+    bool m_isolateSaves = false;
+    bool m_gameStarted = false;
+    QDateTime m_startedAt;
+    QDateTime m_finishedAt;
     QTimer* m_autoSaveTimer = nullptr;
 };

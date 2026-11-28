@@ -170,6 +170,8 @@ set(LAUNCH_SOURCES
     launch/LaunchStep.h
     launch/LaunchTask.cpp
     launch/LaunchTask.h
+    launch/MultiLaunchOptions.cpp
+    launch/MultiLaunchOptions.h
     launch/LogModel.cpp
     launch/LogModel.h
     launch/TaskStepWrapper.cpp
@@ -1121,6 +1123,8 @@ SET(LAUNCHER_SOURCES
     ui/widgets/CheckComboBox.h
     ui/widgets/Common.cpp
     ui/widgets/Common.h
+    ui/WindowTiler.cpp
+    ui/WindowTiler.h
     ui/widgets/CustomCommands.cpp
     ui/widgets/CustomCommands.h
     ui/widgets/EnvironmentVariables.cpp
@@ -1488,6 +1492,7 @@ if(Launcher_BUILD_UPDATER)
     endif()
 
     install(TARGETS "${Launcher_Name}_updater"
+        RUNTIME_DEPENDENCY_SET LAUNCHER_DEPENDENCY_SET
         BUNDLE DESTINATION "." COMPONENT Runtime
         LIBRARY DESTINATION ${LIBRARY_DEST_DIR} COMPONENT Runtime
         RUNTIME DESTINATION ${BINARY_DEST_DIR} COMPONENT Runtime

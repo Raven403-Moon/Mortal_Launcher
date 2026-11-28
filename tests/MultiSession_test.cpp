@@ -10,10 +10,12 @@
 #include "launch/LaunchPrepGate.h"
 #include "launch/LaunchStep.h"
 #include "launch/LaunchTask.h"
+#include "launch/MultiLaunchOptions.h"
 #include "minecraft/MinecraftInstance.h"
 #include "minecraft/launch/AutoInstallJava.h"
 #include "minecraft/launch/PrepareSessionOverlay.h"
 #include "settings/INISettingsObject.h"
+#include "ui/WindowTiler.h"
 #include "java/JavaUtils.h"
 
 namespace {
@@ -368,6 +370,124 @@ class MultiSessionTest : public QObject {
             QVERIFY(QFileInfo::exists(expectedPath));
             const QString content = QString::fromUtf8(FS::read(expectedPath));
             QVERIFY(content.contains(QString("Session %1 booted").arg(s)));
+        }
+    }
+
+    void test_saveIsolationOverlayAndMemoryOverride()
+    {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+
+        auto globalSettings = createTestGlobalSettings(FS::PathCombine(tempDir.path(), "global.cfg"));
+        const QString instRoot = FS::PathCombine(tempDir.path(), "inst_iso");
+        const QString gameRoot = FS::PathCombine(instRoot, "minecraft");
+        QVERIFY(FS::ensureFolderPathExists(FS::PathCombine(gameRoot, "mods")));
+        QVERIFY(FS::ensureFolderPathExists(FS::PathCombine(gameRoot, "saves", "WorldOne")));
+        FS::write(FS::PathCombine(gameRoot, "mods", "example.jar"), QByteArray("moddata"));
+        FS::write(FS::PathCombine(gameRoot, "saves", "WorldOne", "level.dat"), QByteArray("leveldata"));
+
+        auto instSettings = std::make_unique<INISettingsObject>(FS::PathCombine(instRoot, "instance.cfg"));
+        MinecraftInstance inst(globalSettings.get(), std::move(instSettings), instRoot);
+
+        // Verify javaArguments respects overrideMaxMemMiB
+        const QStringList defaultArgs = inst.javaArguments(0);
+        QVERIFY(defaultArgs.contains(QStringLiteral("-Xmx4096m")));
+        const QStringList cappedArgs = inst.javaArguments(1536);
+        QVERIFY(cappedArgs.contains(QStringLiteral("-Xmx1536m")));
+
+        // Verify overlay with isolateSaves=true keeps mods shared but creates empty isolated saves/
+        auto task = LaunchTask::create(&inst);
+        const QString sessionDir = FS::PathCombine(instRoot, ".sessions", "s2_iso");
+        const QString nativeDir = FS::PathCombine(instRoot, ".sessions", "s2_iso_natives");
+        task->setIsolateSaves(true);
+
+        auto overlay = makeShared<PrepareSessionOverlay>(task.get(), gameRoot, sessionDir, nativeDir);
+        auto pauseStep = makeShared<PauseLaunchStep>(task.get());
+        QSignalSpy overlaySpy(overlay.get(), &Task::succeeded);
+        task->appendStep(overlay);
+        task->appendStep(pauseStep);
+        task->start();
+        QTRY_COMPARE_WITH_TIMEOUT(overlaySpy.count(), 1, 5000);
+
+        QVERIFY(QFileInfo::exists(FS::PathCombine(sessionDir, "mods", "example.jar")));
+        QVERIFY(QFileInfo(FS::PathCombine(sessionDir, "saves")).isDir());
+        QVERIFY(!QFileInfo::exists(FS::PathCombine(sessionDir, "saves", "WorldOne", "level.dat")));
+
+        pauseStep->complete();
+        QTRY_VERIFY_WITH_TIMEOUT(task->isFinished(), 5000);
+        QVERIFY(task->wasSuccessful());
+        QVERIFY(!QFileInfo::exists(sessionDir));
+
+        FS::removeSessionOverlay(FS::PathCombine(instRoot, ".sessions"));
+    }
+
+    void test_ramBudgetPresetsAndServerValidation()
+    {
+        // RAM recommendations and budget warning
+        QCOMPARE(MultiLaunchOptions::recommendedSafeSessionRamMiB(16384, 12000, 4, 4096), 2496);
+        QCOMPARE(MultiLaunchOptions::recommendedSafeSessionRamMiB(8192, 4000, 8, 4096), 512);
+        QVERIFY(MultiLaunchOptions::computeRamBudgetWarning(8000, 16384, 4, 3072));
+        QVERIFY(!MultiLaunchOptions::computeRamBudgetWarning(16000, 32768, 4, 2048));
+
+        // Server target validation
+        QString err;
+        auto validTarget = MultiLaunchOptions::parseServerTarget(QStringLiteral("mc.example.com:25566"), &err);
+        QVERIFY(validTarget != nullptr);
+        QCOMPARE(validTarget->address, QStringLiteral("mc.example.com"));
+        QCOMPARE(validTarget->port, quint16(25566));
+
+        auto rejected = MultiLaunchOptions::parseServerTarget(QStringLiteral("mc.example.com;whoami"), &err);
+        QVERIFY(rejected == nullptr);
+        QVERIFY(!err.isEmpty());
+        QVERIFY(MultiLaunchOptions::parseServerTarget(QStringLiteral("-Dfml=inject"), &err) == nullptr);
+        QVERIFY(MultiLaunchOptions::parseServerTarget(QStringLiteral("\\\\unc\\host"), &err) == nullptr);
+
+        // Presets JSON persistence
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+
+        MultiLaunchOptions opts;
+        opts.copiesPerAccount = 6;
+        opts.mode = LaunchMode::Offline;
+        opts.serverAddress = QStringLiteral("play.test.local:25565");
+        opts.offlineName = QStringLiteral("Squad");
+        opts.windowSizeOverride = QSize(640, 360);
+        opts.maxMemOverrideMiB = 1536;
+        opts.isolateSaves = true;
+        opts.autoTileWindows = true;
+        opts.autoRestartOnCrash = true;
+
+        const MultiLaunchPreset saved = MultiLaunchPreset::fromOptions(QStringLiteral("Raid\nSix"), opts);
+        QCOMPARE(saved.name, QStringLiteral("RaidSix"));
+        QVERIFY(MultiLaunchPreset::savePresets(tempDir.path(), { saved }));
+
+        const auto loaded = MultiLaunchPreset::loadPresets(tempDir.path());
+        QCOMPARE(loaded.size(), 1);
+        const MultiLaunchPreset& p = loaded.first();
+        QCOMPARE(p.name, QStringLiteral("RaidSix"));
+        QCOMPARE(p.copiesPerAccount, 6);
+        QCOMPARE(p.mode, LaunchMode::Offline);
+        QCOMPARE(p.serverAddress, QStringLiteral("play.test.local:25565"));
+        QCOMPARE(p.windowSizeOverride, QSize(640, 360));
+        QCOMPARE(p.maxMemOverrideMiB, 1536);
+        QVERIFY(p.isolateSaves);
+        QVERIFY(p.autoTileWindows);
+        QVERIFY(p.autoRestartOnCrash);
+    }
+
+    void test_windowTilerGridLayoutMath()
+    {
+        const QRect screen(0, 0, 1920, 1080);
+        for (int count : { 1, 2, 4, 6, 8 }) {
+            const QList<QRect> rects = WindowTiler::computeGridRects(screen, count);
+            QCOMPARE(rects.size(), count);
+            for (int i = 0; i < rects.size(); ++i) {
+                QVERIFY(screen.contains(rects.at(i)));
+                QVERIFY(rects.at(i).width() > 0 && rects.at(i).height() > 0);
+                for (int j = i + 1; j < rects.size(); ++j) {
+                    QVERIFY(!rects.at(i).intersects(rects.at(j)));
+                }
+            }
         }
     }
 };

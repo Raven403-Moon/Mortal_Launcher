@@ -147,6 +147,8 @@ void LaunchTask::prependStep(shared_qobject_ptr<LaunchStep> step)
 void LaunchTask::executeTask()
 {
     m_instance->setCrashed(false);
+    m_startedAt = QDateTime::currentDateTime();
+    m_finishedAt = QDateTime();
     if (!m_steps.size()) {
         state = LaunchTask::Finished;
         emitSucceeded();
@@ -435,6 +437,7 @@ void LaunchTask::emitSucceeded()
 {
     state = LaunchTask::Finished;
     m_sessionActive = false;
+    m_finishedAt = QDateTime::currentDateTime();
     flushAutoSaveLog();
     if (m_instance) {
         m_instance->onLaunchSessionFinished(this);
@@ -447,6 +450,7 @@ void LaunchTask::emitFailed(QString reason)
 {
     state = LaunchTask::Failed;
     m_sessionActive = false;
+    m_finishedAt = QDateTime::currentDateTime();
     flushAutoSaveLog();
     if (m_instance) {
         m_instance->setCrashed(true);
@@ -460,12 +464,22 @@ void LaunchTask::emitAborted()
 {
     state = LaunchTask::Aborted;
     m_sessionActive = false;
+    m_finishedAt = QDateTime::currentDateTime();
     flushAutoSaveLog();
     if (m_instance) {
         m_instance->onLaunchSessionFinished(this);
     }
     emit sessionStateChanged();
     Task::emitAborted();
+}
+
+qint64 LaunchTask::elapsedSeconds() const
+{
+    if (!m_startedAt.isValid()) {
+        return 0;
+    }
+    const QDateTime endTime = m_finishedAt.isValid() ? m_finishedAt : QDateTime::currentDateTime();
+    return qMax<qint64>(0, m_startedAt.secsTo(endTime));
 }
 
 QString expandVariables(const QString& input, QProcessEnvironment dict)

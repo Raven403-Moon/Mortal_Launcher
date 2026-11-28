@@ -2,8 +2,6 @@
 /*
  *  Prism Launcher - Minecraft Launcher
  *  Copyright (c) 2022 Jamie Mansfield <jmansfield@cadixdev.org>
- *  Copyright (C) 2022 Sefa Eyeoglu <contact@scrumplex.net>
- *  Copyright (C) 2024 TheKodeToad <TheKodeToad@proton.me>
  *
  *  This program is free software: you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
@@ -40,20 +38,24 @@
 
 #include "Application.h"
 
+#include <QApplication>
+#include <QCloseEvent>
+#include <QDateTime>
 #include <QDir>
-#include <QEvent>
 #include <QFileDialog>
 #include <QFontDatabase>
 #include <QGridLayout>
 #include <QHBoxLayout>
-#include <QIdentityProxyModel>
 #include <QLabel>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QShortcut>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QTabBar>
+#include <QTimer>
+#include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -64,9 +66,32 @@
 #include "settings/Setting.h"
 
 #include "ui/GuiUtil.h"
+#include "ui/WindowTiler.h"
 #include "ui/themes/ThemeManager.h"
 
 #include <BuildConfig.h>
+
+void LogFormatProxyModel::setFilterText(const QString& text)
+{
+    if (m_filterText == text) {
+        return;
+    }
+    beginFilterChange();
+    m_filterText = text;
+    endFilterChange(QSortFilterProxyModel::Direction::Rows);
+}
+
+bool LogFormatProxyModel::filterAcceptsRow(int sourceRow, const QModelIndex& sourceParent) const
+{
+    if (m_filterText.isEmpty()) {
+        return true;
+    }
+    if (!sourceModel()) {
+        return false;
+    }
+    const QModelIndex idx = sourceModel()->index(sourceRow, 0, sourceParent);
+    return idx.data(Qt::DisplayRole).toString().contains(m_filterText, Qt::CaseInsensitive);
+}
 
 QVariant LogFormatProxyModel::data(const QModelIndex& index, int role) const
 {
@@ -78,7 +103,7 @@ QVariant LogFormatProxyModel::data(const QModelIndex& index, int role) const
         case Qt::FontRole:
             return m_font;
         case Qt::ForegroundRole: {
-            MessageLevel level = static_cast<MessageLevel::Enum>(QIdentityProxyModel::data(index, LogModel::LevelRole).toInt());
+            MessageLevel level = static_cast<MessageLevel::Enum>(QSortFilterProxyModel::data(index, LogModel::LevelRole).toInt());
             QColor result = colors.foreground.value(level);
 
             if (result.isValid())
@@ -87,7 +112,7 @@ QVariant LogFormatProxyModel::data(const QModelIndex& index, int role) const
             break;
         }
         case Qt::BackgroundRole: {
-            MessageLevel level = static_cast<MessageLevel::Enum>(QIdentityProxyModel::data(index, LogModel::LevelRole).toInt());
+            MessageLevel level = static_cast<MessageLevel::Enum>(QSortFilterProxyModel::data(index, LogModel::LevelRole).toInt());
             QColor result = colors.background.value(level);
 
             if (result.isValid())
@@ -97,7 +122,7 @@ QVariant LogFormatProxyModel::data(const QModelIndex& index, int role) const
         }
     }
 
-    return QIdentityProxyModel::data(index, role);
+    return QSortFilterProxyModel::data(index, role);
 }
 
 QModelIndex LogFormatProxyModel::find(const QModelIndex& start, const QString& value, bool reverse) const
@@ -144,6 +169,18 @@ QModelIndex LogFormatProxyModel::find(const QModelIndex& start, const QString& v
     return QModelIndex();
 }
 
+QString SessionLogPane::formatDuration(qint64 totalSeconds)
+{
+    const qint64 safeSecs = qMax<qint64>(0, totalSeconds);
+    const qint64 hours = safeSecs / 3600;
+    const qint64 mins = (safeSecs % 3600) / 60;
+    const qint64 secs = safeSecs % 60;
+    if (hours > 0) {
+        return QString("%1:%2:%3").arg(hours).arg(mins, 2, 10, QLatin1Char('0')).arg(secs, 2, 10, QLatin1Char('0'));
+    }
+    return QString("%1:%2").arg(mins, 2, 10, QLatin1Char('0')).arg(secs, 2, 10, QLatin1Char('0'));
+}
+
 SessionLogPane::SessionLogPane(LaunchTask* task, const QFont& font, QWidget* parent)
     : QFrame(parent), m_task(task)
 {
@@ -157,15 +194,21 @@ SessionLogPane::SessionLogPane(LaunchTask* task, const QFont& font, QWidget* par
     m_headerBar = new QFrame(this);
     m_headerBar->setObjectName(QStringLiteral("sessionPaneHeader"));
     m_headerBar->setFixedHeight(26);
+    m_headerBar->setToolTip(tr("Drag pane header away or click Popout to tear off into a separate window"));
     m_headerBar->installEventFilter(this);
 
     auto* headerLayout = new QHBoxLayout(m_headerBar);
-    headerLayout->setContentsMargins(6, 2, 4, 2);
-    headerLayout->setSpacing(3);
+    headerLayout->setContentsMargins(5, 2, 4, 2);
+    headerLayout->setSpacing(2);
 
     m_titleLabel = new QLabel(m_headerBar);
-    m_titleLabel->setMinimumWidth(0);
-    m_titleLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_titleLabel->setMinimumWidth(68);
+    m_titleLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+
+    m_metricsLabel = new QLabel(m_headerBar);
+    m_metricsLabel->setObjectName(QStringLiteral("sessionMetricsLabel"));
+    m_metricsLabel->setStyleSheet(QStringLiteral("color: #7dd3fc; font-size: 10px; padding: 0 2px;"));
+
     m_statusLabel = new QLabel(m_headerBar);
 
     auto makeMiniBtn = [this](const QString& text, const QString& tip) {
@@ -175,19 +218,24 @@ SessionLogPane::SessionLogPane(LaunchTask* task, const QFont& font, QWidget* par
         btn->setAutoRaise(true);
         btn->setFixedHeight(19);
         btn->setStyleSheet(QStringLiteral(
-            "QToolButton { color: #cbd5e1; border: 1px solid #334155; border-radius: 3px; padding: 0 4px; font-size: 11px; }"
+            "QToolButton { color: #cbd5e1; border: 1px solid #334155; border-radius: 3px; padding: 0 3px; font-size: 10px; }"
             "QToolButton:hover { background: #1e293b; border-color: #38bdf8; color: #f8fafc; }"
             "QToolButton:disabled { color: #64748b; border-color: #1e293b; }"));
         return btn;
     };
 
-    m_focusBtn = makeMiniBtn(tr("Zoom"), tr("Focus this session in tab view"));
+    m_gameBtn = makeMiniBtn(tr("Game"), tr("Bring this session game window to foreground (Ctrl+1..Ctrl+8)"));
+    m_detachBtn = makeMiniBtn(tr("Popout"), tr("Detach into standalone window (or drag header)"));
     m_saveBtn = makeMiniBtn(tr("Save"), tr("Save this session log (logN.log)"));
+    m_focusBtn = makeMiniBtn(tr("Zoom"), tr("Focus this session in tab view"));
     m_killBtn = makeMiniBtn(tr("Kill"), tr("Terminate this session"));
     m_closeBtn = makeMiniBtn(QStringLiteral("X"), tr("Remove finished session from view"));
 
     headerLayout->addWidget(m_titleLabel, 1);
+    headerLayout->addWidget(m_metricsLabel, 0);
     headerLayout->addWidget(m_statusLabel, 0);
+    headerLayout->addWidget(m_gameBtn, 0);
+    headerLayout->addWidget(m_detachBtn, 0);
     headerLayout->addWidget(m_saveBtn, 0);
     headerLayout->addWidget(m_focusBtn, 0);
     headerLayout->addWidget(m_killBtn, 0);
@@ -215,6 +263,18 @@ SessionLogPane::SessionLogPane(LaunchTask* task, const QFont& font, QWidget* par
         connect(m_task.data(), &LaunchTask::sessionStateChanged, this, &SessionLogPane::updateState);
     }
 
+    connect(m_gameBtn, &QToolButton::clicked, this, [this] {
+        if (m_task) {
+            emit focusGameRequested(m_task.data());
+        }
+    });
+    connect(m_detachBtn, &QToolButton::clicked, this, [this] {
+        if (m_detached) {
+            emit dockRequested(this);
+        } else {
+            emit detachRequested(this, QCursor::pos());
+        }
+    });
     connect(m_focusBtn, &QToolButton::clicked, this, [this] {
         if (m_task) {
             emit focusRequested(this);
@@ -241,6 +301,7 @@ SessionLogPane::SessionLogPane(LaunchTask* task, const QFont& font, QWidget* par
     layout->addWidget(m_logView, 1);
 
     updateState();
+    refreshMetrics();
     updateStyle();
 }
 
@@ -260,13 +321,41 @@ void SessionLogPane::setFocused(bool focused)
     updateStyle();
 }
 
+void SessionLogPane::setDetached(bool detached)
+{
+    if (m_detached == detached) {
+        return;
+    }
+    m_detached = detached;
+    if (detached) {
+        m_detachBtn->setText(tr("Dock"));
+        m_detachBtn->setToolTip(tr("Merge this log pane back into the main HUD window"));
+        m_focusBtn->hide();
+        m_closeBtn->hide();
+    } else {
+        m_detachBtn->setText(tr("Popout"));
+        m_detachBtn->setToolTip(tr("Detach into standalone window (or drag header)"));
+        m_focusBtn->show();
+        updateState();
+    }
+}
+
+void SessionLogPane::setFilterText(const QString& text)
+{
+    if (m_proxy) {
+        m_proxy->setFilterText(text);
+    }
+}
+
 void SessionLogPane::updateState()
 {
     if (!m_task) {
         m_titleLabel->setText(tr("Closed"));
         m_statusLabel->clear();
+        m_gameBtn->setEnabled(false);
         m_killBtn->setEnabled(false);
-        m_closeBtn->show();
+        m_closeBtn->setVisible(!m_detached);
+        refreshMetrics();
         return;
     }
 
@@ -278,28 +367,77 @@ void SessionLogPane::updateState()
     if (m_task->isSessionActive()) {
         m_statusLabel->setText(tr("RUN"));
         m_statusLabel->setStyleSheet(QStringLiteral("color: #22d3ee; font-weight: bold; font-size: 10px; padding: 0 3px;"));
+        m_gameBtn->setEnabled(m_task->pid() > 0);
         m_killBtn->setEnabled(true);
         m_killBtn->show();
         m_closeBtn->hide();
     } else if (m_task->wasSuccessful()) {
         m_statusLabel->setText(tr("OK"));
         m_statusLabel->setStyleSheet(QStringLiteral("color: #4ade80; font-weight: bold; font-size: 10px; padding: 0 3px;"));
+        m_gameBtn->setEnabled(false);
         m_killBtn->setEnabled(false);
         m_killBtn->hide();
-        m_closeBtn->show();
+        m_closeBtn->setVisible(!m_detached);
     } else {
         m_statusLabel->setText(tr("END"));
         m_statusLabel->setStyleSheet(QStringLiteral("color: #f87171; font-weight: bold; font-size: 10px; padding: 0 3px;"));
+        m_gameBtn->setEnabled(false);
         m_killBtn->setEnabled(false);
         m_killBtn->hide();
-        m_closeBtn->show();
+        m_closeBtn->setVisible(!m_detached);
     }
+    refreshMetrics();
+}
+
+void SessionLogPane::refreshMetrics()
+{
+    if (!m_metricsLabel || !m_task) {
+        if (m_metricsLabel) {
+            m_metricsLabel->clear();
+        }
+        return;
+    }
+
+    const QString duration = formatDuration(m_task->elapsedSeconds());
+    const qint64 pid = m_task->pid();
+    m_gameBtn->setEnabled(m_task->isSessionActive() && pid > 0);
+
+    if (m_task->isSessionActive() && pid > 0) {
+        const qint64 memBytes = WindowTiler::queryProcessMemoryBytes(pid);
+        if (memBytes >= 0) {
+            const qint64 memMiB = memBytes / (1024 * 1024);
+            m_metricsLabel->setText(QString("%1MB %2").arg(memMiB).arg(duration));
+            return;
+        }
+    }
+    m_metricsLabel->setText(duration);
 }
 
 bool SessionLogPane::eventFilter(QObject* watched, QEvent* event)
 {
-    if ((watched == m_headerBar || watched == m_logView || (m_logView && watched == m_logView->viewport())) &&
-        (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::FocusIn)) {
+    if (watched == m_headerBar) {
+        if (event->type() == QEvent::MouseButtonPress) {
+            auto* mouseEv = static_cast<QMouseEvent*>(event);
+            emit focusRequested(this);
+            if (!m_detached && mouseEv->button() == Qt::LeftButton) {
+                m_draggingHeader = true;
+                m_dragStartGlobal = mouseEv->globalPosition().toPoint();
+            }
+        } else if (event->type() == QEvent::MouseMove && m_draggingHeader) {
+            auto* mouseEv = static_cast<QMouseEvent*>(event);
+            if (!m_detached && (mouseEv->buttons() & Qt::LeftButton)) {
+                const QPoint curPos = mouseEv->globalPosition().toPoint();
+                if ((curPos - m_dragStartGlobal).manhattanLength() > 48) {
+                    m_draggingHeader = false;
+                    emit detachRequested(this, curPos);
+                    return true;
+                }
+            }
+        } else if (event->type() == QEvent::MouseButtonRelease) {
+            m_draggingHeader = false;
+        }
+    } else if ((watched == m_logView || (m_logView && watched == m_logView->viewport())) &&
+               (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::FocusIn)) {
         emit focusRequested(this);
     }
     return QFrame::eventFilter(watched, event);
@@ -318,6 +456,67 @@ void SessionLogPane::updateStyle()
             QStringLiteral("#sessionPaneHeader { background: #0c1729; border-bottom: 1px solid #1e293b; }"));
         m_titleLabel->setStyleSheet(QStringLiteral("color: #94a3b8; font-weight: bold; font-size: 11px;"));
     }
+}
+
+DetachedLogWindow::DetachedLogWindow(SessionLogPane* pane, const QString& instanceName, QWidget* parent)
+    : QMainWindow(parent), m_pane(pane)
+{
+    setAttribute(Qt::WA_DeleteOnClose, false);
+    const QString label = (pane && pane->task()) ? pane->task()->sessionLabel() : tr("Session Log");
+    setWindowTitle(QString("%1 - %2 [Detached]").arg(label, instanceName));
+    resize(720, 480);
+
+    auto* toolbar = new QToolBar(this);
+    toolbar->setMovable(false);
+    toolbar->setFloatable(false);
+
+    auto* titleLabel = new QLabel(tr("Detached Session: %1").arg(label), toolbar);
+    titleLabel->setContentsMargins(6, 0, 12, 0);
+    toolbar->addWidget(titleLabel);
+
+    auto* spacer = new QWidget(toolbar);
+    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    toolbar->addWidget(spacer);
+
+    m_dockBtn = new QPushButton(tr("Dock / Merge to HUD"), toolbar);
+    m_dockBtn->setObjectName(QStringLiteral("dockToHudBtn"));
+    toolbar->addWidget(m_dockBtn);
+    addToolBar(Qt::TopToolBarArea, toolbar);
+
+    if (m_pane) {
+        m_pane->setDetached(true);
+        setCentralWidget(m_pane);
+        m_pane->show();
+    }
+
+    connect(m_dockBtn, &QPushButton::clicked, this, [this] { emit dockRequested(m_pane); });
+}
+
+void DetachedLogWindow::prepareForDestroy()
+{
+    m_closingWithoutDock = true;
+}
+
+SessionLogPane* DetachedLogWindow::releasePane(QWidget* newParent)
+{
+    SessionLogPane* released = m_pane;
+    m_pane = nullptr;
+    if (released) {
+        takeCentralWidget();
+        released->setParent(newParent);
+        released->setDetached(false);
+    }
+    return released;
+}
+
+void DetachedLogWindow::closeEvent(QCloseEvent* event)
+{
+    if (!m_closingWithoutDock && m_pane) {
+        event->ignore();
+        emit dockRequested(m_pane);
+        return;
+    }
+    QMainWindow::closeEvent(event);
 }
 
 LogPage::GridDimensions LogPage::computeSplitGrid(int paneCount)
@@ -385,12 +584,16 @@ LogPage::LogPage(BaseInstance* instance, QWidget* parent) : QWidget(parent), ui(
         ui->gridLayout->addWidget(m_logStack, 2, 0, 1, 5);
     }
 
-    // set up session tabs, split HUD toggle, and per-session kill button
+    // set up session tabs, window tiler button, split HUD toggle, and per-session kill button
     {
         m_sessionTabs = new QTabBar(ui->sessionBar);
         m_sessionTabs->setExpanding(false);
         m_sessionTabs->setDrawBase(false);
         m_sessionTabs->setTabsClosable(true);
+
+        m_tileWindowsBtn = new QPushButton(tr("Tile"), ui->sessionBar);
+        m_tileWindowsBtn->setObjectName(QStringLiteral("tileWindowsBtn"));
+        m_tileWindowsBtn->setToolTip(tr("Arrange active game windows cleanly in a grid across the screen"));
 
         m_viewModeBtn = new QPushButton(tr("Split HUD"), ui->sessionBar);
         m_viewModeBtn->setObjectName(QStringLiteral("splitViewBtn"));
@@ -402,11 +605,13 @@ LogPage::LogPage(BaseInstance* instance, QWidget* parent) : QWidget(parent), ui(
         m_killSessionBtn->setEnabled(false);
 
         ui->sessionBarLayout->addWidget(m_sessionTabs, 1);
+        ui->sessionBarLayout->addWidget(m_tileWindowsBtn, 0);
         ui->sessionBarLayout->addWidget(m_viewModeBtn, 0);
         ui->sessionBarLayout->addWidget(m_killSessionBtn, 0);
 
         connect(m_sessionTabs, &QTabBar::currentChanged, this, &LogPage::onSessionTabChanged);
         connect(m_sessionTabs, &QTabBar::tabCloseRequested, this, &LogPage::onSessionTabCloseRequested);
+        connect(m_tileWindowsBtn, &QPushButton::clicked, this, &LogPage::onTileWindowsClicked);
         connect(m_viewModeBtn, &QPushButton::clicked, this, [this](bool checked) {
             m_userToggledViewMode = true;
             setSplitViewEnabled(checked);
@@ -441,6 +646,19 @@ LogPage::LogPage(BaseInstance* instance, QWidget* parent) : QWidget(parent), ui(
         updateSessionBarVisibility();
     }
 
+    connect(ui->filterBar, &QLineEdit::textChanged, this, &LogPage::applyKeywordFilter);
+    connect(ui->filterAllCheckbox, &QCheckBox::toggled, this, &LogPage::applyKeywordFilter);
+
+    m_metricsTimer = new QTimer(this);
+    m_metricsTimer->setInterval(1000);
+    connect(m_metricsTimer, &QTimer::timeout, this, &LogPage::refreshPaneMetrics);
+    m_metricsTimer->start();
+
+    for (int i = 1; i <= 8; ++i) {
+        auto* shortcut = new QShortcut(QKeySequence(QString("Ctrl+%1").arg(i)), this);
+        connect(shortcut, &QShortcut::activated, this, [this, i] { focusSessionByShortcut(i); });
+    }
+
     auto findShortcut = new QShortcut(QKeySequence(QKeySequence::Find), this);
     connect(findShortcut, &QShortcut::activated, this, &LogPage::findActivated);
     auto findNextShortcut = new QShortcut(QKeySequence(QKeySequence::FindNext), this);
@@ -452,7 +670,30 @@ LogPage::LogPage(BaseInstance* instance, QWidget* parent) : QWidget(parent), ui(
 
 LogPage::~LogPage()
 {
+    if (m_metricsTimer) {
+        m_metricsTimer->stop();
+    }
+    const auto windows = m_detachedWindows.values();
+    m_detachedWindows.clear();
+    for (const QPointer<DetachedLogWindow>& winPtr : windows) {
+        if (DetachedLogWindow* win = winPtr.data()) {
+            win->prepareForDestroy();
+            win->close();
+            delete win;
+        }
+    }
     delete ui;
+}
+
+QList<SessionLogPane*> LogPage::allPanes() const
+{
+    QList<SessionLogPane*> result = m_panes;
+    for (auto it = m_detachedWindows.cbegin(); it != m_detachedWindows.cend(); ++it) {
+        if (it.value() && it.value()->pane() && !result.contains(it.value()->pane())) {
+            result.append(it.value()->pane());
+        }
+    }
+    return result;
 }
 
 bool LogPage::isSplitViewActive() const
@@ -474,11 +715,14 @@ void LogPage::setSplitViewEnabled(bool enabled)
 
 void LogPage::updateViewModeUi()
 {
-    if (!m_viewModeBtn) {
-        return;
+    if (m_viewModeBtn) {
+        m_viewModeBtn->setText(isSplitViewActive() ? tr("Tab View") : tr("Split HUD (%1)").arg(m_panes.size()));
+        m_viewModeBtn->setEnabled(!m_panes.isEmpty());
     }
-    m_viewModeBtn->setText(isSplitViewActive() ? tr("Tab View") : tr("Split HUD (%1)").arg(m_panes.size()));
-    m_viewModeBtn->setEnabled(!m_panes.isEmpty());
+    if (m_tileWindowsBtn) {
+        const bool hasAnyActivePid = m_instance && !m_instance->activeLaunchTasks().isEmpty();
+        m_tileWindowsBtn->setEnabled(hasAnyActivePid);
+    }
 }
 
 void LogPage::modelStateToUI()
@@ -535,11 +779,12 @@ void LogPage::setInstanceLaunchTaskChanged(LaunchTask* proc, bool initial)
     if (m_killSessionBtn) {
         m_killSessionBtn->setEnabled(m_process && m_process->isSessionActive());
     }
-    for (SessionLogPane* pane : m_panes) {
+    for (SessionLogPane* pane : allPanes()) {
         if (pane) {
             pane->setFocused(pane->task() == proc);
         }
     }
+    applyKeywordFilter();
 }
 
 void LogPage::onInstanceLaunchTaskChanged(LaunchTask* proc)
@@ -573,7 +818,12 @@ void LogPage::onLaunchTaskRemoved(LaunchTask* proc)
     if (idx >= 0) {
         m_sessionTabs->removeTab(idx);
     }
-    if (auto* pane = findPane(proc)) {
+    if (DetachedLogWindow* detachedWin = m_detachedWindows.take(proc).data()) {
+        detachedWin->prepareForDestroy();
+        detachedWin->close();
+        delete detachedWin;
+    }
+    if (auto* pane = findDockedPane(proc)) {
         m_panes.removeOne(pane);
         pane->setParent(nullptr);
         delete pane;
@@ -622,6 +872,60 @@ void LogPage::onKillSessionClicked()
     }
 }
 
+void LogPage::onTileWindowsClicked()
+{
+    if (APPLICATION_DYN && m_instance) {
+        APPLICATION_DYN->tileInstanceWindows(m_instance);
+    } else if (m_instance) {
+        QList<qint64> pids;
+        for (LaunchTask* task : m_instance->activeLaunchTasks()) {
+            if (task && task->pid() > 0) {
+                pids.append(task->pid());
+            }
+        }
+        WindowTiler::tileWindowsForPids(pids);
+    }
+}
+
+void LogPage::applyKeywordFilter()
+{
+    const QString filterText = ui->filterBar ? ui->filterBar->text() : QString();
+    const bool filterAll = ui->filterAllCheckbox && ui->filterAllCheckbox->isChecked();
+
+    if (m_proxy) {
+        m_proxy->setFilterText(filterText);
+    }
+    for (SessionLogPane* pane : allPanes()) {
+        if (!pane) {
+            continue;
+        }
+        const bool applyHere = filterAll || (pane->task() && pane->task() == m_process);
+        pane->setFilterText(applyHere ? filterText : QString());
+    }
+}
+
+void LogPage::refreshPaneMetrics()
+{
+    for (SessionLogPane* pane : allPanes()) {
+        if (pane) {
+            pane->refreshMetrics();
+        }
+    }
+}
+
+void LogPage::insertDockedPaneSorted(SessionLogPane* pane)
+{
+    if (!pane || m_panes.contains(pane)) {
+        return;
+    }
+    m_panes.append(pane);
+    std::stable_sort(m_panes.begin(), m_panes.end(), [](const SessionLogPane* a, const SessionLogPane* b) {
+        const int idxA = (a && a->task()) ? a->task()->sessionIndex() : 0;
+        const int idxB = (b && b->task()) ? b->task()->sessionIndex() : 0;
+        return idxA < idxB;
+    });
+}
+
 void LogPage::addSessionTab(LaunchTask* proc, bool selectTab)
 {
     if (!proc || findSessionTabIndex(proc) >= 0) {
@@ -642,6 +946,13 @@ void LogPage::addSessionTab(LaunchTask* proc, bool selectTab)
                 m_sessionTabs->setCurrentIndex(tabIdx);
             }
         });
+        connect(pane, &SessionLogPane::focusGameRequested, this, [](LaunchTask* targetTask) {
+            if (targetTask && targetTask->pid() > 0) {
+                WindowTiler::focusWindowForPid(targetTask->pid());
+            }
+        });
+        connect(pane, &SessionLogPane::detachRequested, this, &LogPage::detachPane);
+        connect(pane, &SessionLogPane::dockRequested, this, &LogPage::reattachPane);
         connect(pane, &SessionLogPane::saveRequested, this, &LogPage::saveSingleSessionLog);
         connect(pane, &SessionLogPane::killRequested, this, [this](LaunchTask* targetTask) {
             if (targetTask && targetTask->isSessionActive() && APPLICATION_DYN) {
@@ -654,12 +965,8 @@ void LogPage::addSessionTab(LaunchTask* proc, bool selectTab)
             }
         });
 
-        m_panes.append(pane);
-        std::stable_sort(m_panes.begin(), m_panes.end(), [](const SessionLogPane* a, const SessionLogPane* b) {
-            const int idxA = (a && a->task()) ? a->task()->sessionIndex() : 0;
-            const int idxB = (b && b->task()) ? b->task()->sessionIndex() : 0;
-            return idxA < idxB;
-        });
+        insertDockedPaneSorted(pane);
+        applyKeywordFilter();
         rebuildSplitGrid();
     }
 
@@ -674,10 +981,150 @@ void LogPage::addSessionTab(LaunchTask* proc, bool selectTab)
         if (m_process == proc && m_killSessionBtn) {
             m_killSessionBtn->setEnabled(proc->isSessionActive());
         }
+        updateViewModeUi();
     });
 
     if (selectTab) {
         m_sessionTabs->setCurrentIndex(idx);
+    }
+}
+
+void LogPage::detachPane(SessionLogPane* pane, const QPoint& globalPos)
+{
+    if (!pane) {
+        return;
+    }
+    LaunchTask* task = pane->task();
+    if (pane->isDetached()) {
+        if (DetachedLogWindow* existing = findDetachedWindow(task)) {
+            existing->raise();
+            existing->activateWindow();
+        }
+        return;
+    }
+
+    m_panes.removeOne(pane);
+    pane->setParent(nullptr);
+    rebuildSplitGrid();
+
+    const QString instName = m_instance ? m_instance->name() : tr("Instance");
+    auto* win = new DetachedLogWindow(pane, instName, nullptr);
+    connect(win, &DetachedLogWindow::dockRequested, this, &LogPage::reattachPane);
+    m_detachedWindows.insert(task, win);
+
+    if (!globalPos.isNull()) {
+        win->move(globalPos.x() - 140, qMax(0, globalPos.y() - 24));
+    } else {
+        const int cascadeOffset = (m_detachedWindows.size() - 1) * 32;
+        win->move(120 + cascadeOffset, 100 + cascadeOffset);
+    }
+    win->show();
+    win->raise();
+
+    if (m_panes.isEmpty() && isSplitViewActive()) {
+        setSplitViewEnabled(false);
+    } else {
+        updateViewModeUi();
+    }
+}
+
+void LogPage::reattachPane(SessionLogPane* pane)
+{
+    if (!pane) {
+        return;
+    }
+    LaunchTask* keyToRemove = nullptr;
+    DetachedLogWindow* win = nullptr;
+    for (auto it = m_detachedWindows.begin(); it != m_detachedWindows.end(); ++it) {
+        if (it.value() && it.value()->pane() == pane) {
+            keyToRemove = it.key();
+            win = it.value().data();
+            break;
+        }
+    }
+    if (!win) {
+        return;
+    }
+
+    m_detachedWindows.remove(keyToRemove);
+    disconnect(win, nullptr, this, nullptr);
+    win->releasePane(m_splitContainer);
+    win->prepareForDestroy();
+    win->close();
+    win->deleteLater();
+
+    insertDockedPaneSorted(pane);
+    applyKeywordFilter();
+    rebuildSplitGrid();
+
+    if (m_panes.size() >= 2 && !m_userToggledViewMode) {
+        setSplitViewEnabled(true);
+    } else {
+        updateViewModeUi();
+    }
+    focusPane(pane);
+}
+
+bool LogPage::detachSession(LaunchTask* proc)
+{
+    if (!proc) {
+        return false;
+    }
+    if (isSessionDetached(proc)) {
+        if (DetachedLogWindow* win = findDetachedWindow(proc)) {
+            win->raise();
+            win->activateWindow();
+        }
+        return true;
+    }
+    SessionLogPane* pane = findDockedPane(proc);
+    if (!pane) {
+        return false;
+    }
+    detachPane(pane);
+    return isSessionDetached(proc);
+}
+
+bool LogPage::reattachSession(LaunchTask* proc)
+{
+    if (!proc) {
+        return false;
+    }
+    DetachedLogWindow* win = findDetachedWindow(proc);
+    if (!win || !win->pane()) {
+        return false;
+    }
+    reattachPane(win->pane());
+    return !isSessionDetached(proc);
+}
+
+bool LogPage::isSessionDetached(LaunchTask* proc) const
+{
+    return findDetachedWindow(proc) != nullptr;
+}
+
+void LogPage::focusSessionByShortcut(int slotIndex)
+{
+    if (slotIndex <= 0) {
+        return;
+    }
+    SessionLogPane* targetPane = nullptr;
+    const QList<SessionLogPane*> candidates = allPanes();
+    for (SessionLogPane* pane : candidates) {
+        if (pane && pane->task() && pane->task()->sessionIndex() == slotIndex) {
+            targetPane = pane;
+            break;
+        }
+    }
+    if (!targetPane && slotIndex - 1 < candidates.size()) {
+        targetPane = candidates.at(slotIndex - 1);
+    }
+    if (!targetPane) {
+        return;
+    }
+    focusPane(targetPane);
+    if (targetPane->task() && targetPane->task()->isSessionActive() && targetPane->task()->pid() > 0) {
+        WindowTiler::focusWindowForPid(targetPane->task()->pid());
     }
 }
 
@@ -723,7 +1170,7 @@ int LogPage::findSessionTabIndex(LaunchTask* proc) const
     return -1;
 }
 
-SessionLogPane* LogPage::findPane(LaunchTask* proc) const
+SessionLogPane* LogPage::findDockedPane(LaunchTask* proc) const
 {
     if (!proc) {
         return nullptr;
@@ -732,6 +1179,25 @@ SessionLogPane* LogPage::findPane(LaunchTask* proc) const
         if (pane && pane->task() == proc) {
             return pane;
         }
+    }
+    return nullptr;
+}
+
+DetachedLogWindow* LogPage::findDetachedWindow(LaunchTask* proc) const
+{
+    if (!proc) {
+        return nullptr;
+    }
+    return m_detachedWindows.value(proc).data();
+}
+
+SessionLogPane* LogPage::findPane(LaunchTask* proc) const
+{
+    if (SessionLogPane* docked = findDockedPane(proc)) {
+        return docked;
+    }
+    if (DetachedLogWindow* win = findDetachedWindow(proc)) {
+        return win->pane();
     }
     return nullptr;
 }
@@ -800,8 +1266,14 @@ QStringList LogPage::saveAllSessionLogs(const QString& targetDir) const
     if (targetDir.isEmpty() || !FS::ensureFolderPathExists(targetDir)) {
         return savedPaths;
     }
-    for (int i = 0; i < m_panes.size(); ++i) {
-        SessionLogPane* pane = m_panes.at(i);
+    QList<SessionLogPane*> panesToSave = allPanes();
+    std::stable_sort(panesToSave.begin(), panesToSave.end(), [](const SessionLogPane* a, const SessionLogPane* b) {
+        const int idxA = (a && a->task()) ? a->task()->sessionIndex() : 0;
+        const int idxB = (b && b->task()) ? b->task()->sessionIndex() : 0;
+        return idxA < idxB;
+    });
+    for (int i = 0; i < panesToSave.size(); ++i) {
+        SessionLogPane* pane = panesToSave.at(i);
         LaunchTask* task = pane ? pane->task() : nullptr;
         if (!task) {
             continue;
@@ -844,7 +1316,7 @@ void LogPage::saveSingleSessionLog(LaunchTask* proc)
 LogView* LogPage::activeLogView() const
 {
     if (isSplitViewActive() && m_process) {
-        if (auto* pane = findPane(m_process)) {
+        if (auto* pane = findDockedPane(m_process)) {
             return pane->logView();
         }
     }
@@ -941,7 +1413,7 @@ void LogPage::on_trackLogCheckbox_clicked(bool checked)
 void LogPage::on_wrapCheckbox_clicked(bool checked)
 {
     ui->text->setWordWrap(checked);
-    for (SessionLogPane* pane : m_panes) {
+    for (SessionLogPane* pane : allPanes()) {
         if (pane && pane->logView()) {
             pane->logView()->setWordWrap(checked);
         }
@@ -957,7 +1429,7 @@ void LogPage::on_wrapCheckbox_clicked(bool checked)
 void LogPage::on_colorCheckbox_clicked(bool checked)
 {
     ui->text->setColorLines(checked);
-    for (SessionLogPane* pane : m_panes) {
+    for (SessionLogPane* pane : allPanes()) {
         if (pane && pane->logView()) {
             pane->logView()->setColorLines(checked);
         }
@@ -1004,8 +1476,11 @@ void LogPage::findActivated()
 void LogPage::retranslate()
 {
     ui->retranslateUi(this);
+    if (m_tileWindowsBtn) {
+        m_tileWindowsBtn->setText(tr("Tile"));
+    }
     updateViewModeUi();
-    for (SessionLogPane* pane : m_panes) {
+    for (SessionLogPane* pane : allPanes()) {
         if (pane) {
             pane->updateState();
         }

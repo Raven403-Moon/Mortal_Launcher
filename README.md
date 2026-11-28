@@ -1,56 +1,59 @@
 # Mortal Launcher
 
-Mortal Launcher is a fork of Prism Launcher (`11.1.1`) designed to launch multiple Minecraft clients simultaneously from a single instance directory, using either multiple copies of the same account or multiple accounts at once, while keeping mods, resource packs, shaders, and worlds shared.
+Mortal Launcher is a Windows desktop Minecraft launcher forked from Prism Launcher (`11.1.1`) and focused on launching multiple concurrent game sessions from a single instance without duplicating heavy modpacks.
 
-This project is an independent fork and is not endorsed by or affiliated with the Prism Launcher project (`https://prismlauncher.org`).
+This project is an independent fork and is not endorsed by or affiliated with Prism Launcher (`https://prismlauncher.org`).
 
 ## Key Features
 
-- Single-instance multi-session launch: run multiple concurrent sessions from one instance without duplicating heavy modpacks.
-- Shared assets, isolated per-session configs:
-  - Primary active session uses the instance root directly.
-  - Concurrent overlay sessions under `<instanceRoot>/.sessions/<sessionId>/` share `mods`, `coremods`, `nilmods`, `resourcepacks`, `texturepacks`, `shaderpacks`, `datapacks`, `resources`, `screenshots`, and `saves` via Windows NTFS directory junctions (`DeviceIoControl` / `FSCTL_SET_REPARSE_POINT`, no UAC elevation required; copy fallback on non-NTFS).
-  - Each overlay session gets its own copy of `options.txt`, `optionsof.txt`, `optionsshaders.txt`, `servers.dat`, `config/`, and `defaultconfigs/` (excluding `*.lock`), plus isolated `bin/`, `natives/`, and `logs/`, and deletes temporary session folders automatically on exit.
-- Multi-account launch UI:
-  - `Launch with Account` quick submenu and `Multi-Account Launch...` dialog (select accounts, copies per account, Normal/Offline mode, stagger interval).
-  - Running session count badge on instance cards, per-session tabs with `Kill Session` in the console log view, and individual or `Kill All` actions.
-- Isolated launcher identity: uses `mortallauncher.exe` and `%APPDATA%\MortalLauncher` so existing `%APPDATA%\PrismLauncher` data is untouched.
+- Multi-session overlay launch:
+  - Primary session uses the instance game directory directly.
+  - Concurrent sessions run under `<instanceRoot>/.sessions/<sessionId>/` and attach `mods`, `coremods`, `nilmods`, `resourcepacks`, `texturepacks`, `shaderpacks`, `datapacks`, `resources`, `screenshots`, and optional `saves` via Windows NTFS directory junctions (no UAC elevation required; copy fallback on non-NTFS).
+  - Configs (`options.txt`, `optionsof.txt`, `optionsshaders.txt`, `servers.dat`, `config/`, `defaultconfigs/`) and per-session `bin/`, `natives/`, and `logs/` are isolated and cleaned up on exit.
+  - Optional `Isolate saves` toggle skips junctioning `saves/` for overlay sessions to prevent singleplayer world lock collisions.
+- Multi-launch workflow & safeguards:
+  - Slider/spin count selector (1 to 16), Normal / Offline / Demo launch modes, auto-numbered player names, window size presets, launch stagger interval, auto-join server (`host[:port]`), and saved per-instance presets (`multilaunch_presets.json`, also accessible directly from the instance right-click `Launch Preset` menu).
+  - Live RAM budget check and `Auto-cap RAM per session` (`-Xmx` override), safe crash auto-restart (capped at 3 retries), and Win32 screen auto-tiling for active game windows.
+- Split HUD console & Chrome-style log tear-off:
+  - Multiple sessions appear inside one console window in a tiled terminal HUD (`1..8` panes) with live PID RAM (`MB`) and uptime (`MM:SS`), `Game` foreground switcher (`Ctrl+1..Ctrl+8`), `Tile` button, live keyword filtering across panes, and numbered log exports (`log1.log`, `log2.log`, ...).
+  - Any single log pane can be torn off via `Popout` or header drag into an independent window and docked back cleanly into the split grid via `Dock / Merge to HUD` or closing the torn-off window.
+- Isolated launcher identity & self-updater:
+  - Runs as `mortallauncher.exe` with `%APPDATA%\MortalLauncher` data separation and `mortallauncher_updater.exe` configured against `https://github.com/Raven403-Moon/Mortal_Launcher` releases.
 
-## Architecture & Tech Stack
+## Tech Stack, Frameworks & APIs
 
-- Language & Standard: C++20, Java (`NewLaunch.jar` / `JavaCheck.jar`)
-- Framework: Qt 6 (`6.10.2` - Core, Widgets, Network, NetworkAuth, Concurrent, Xml, OpenGL, Test)
-- Build System & Package Manager: CMake (`windows_msvc` preset with Ninja Multi-Config), MSVC (`cl.exe`), vcpkg, KDE Extra CMake Modules (`ECM`)
-- Core Libraries & APIs:
-  - `libarchive`, `zlib`, `liblzma`, `zstd`, `lz4`, `bzip2` (archive/compression)
-  - `cmark`, `tomlplusplus`, `libqrencode`, `libnbtplusplus`
-  - Win32 File/Reparse Point API (`CreateFileW`, `DeviceIoControl` with `FSCTL_SET_REPARSE_POINT`) for UAC-free NTFS junctions
+- Languages: C++20, Java (`NewLaunch.jar` / `JavaCheck.jar`)
+- UI & Application Framework: Qt 6 (`6.10.2` - Core, Widgets, Gui, Network, NetworkAuth, Concurrent, Xml, OpenGL, Test)
+- Build & Tooling: CMake (`windows_msvc` preset, Ninja Multi-Config), MSVC (`cl.exe`), vcpkg, KDE Extra CMake Modules (`ECM`), NSIS (`makensis`)
+- Libraries: `libarchive`, `zlib`, `liblzma`, `zstd`, `lz4`, `bzip2`, `cmark`, `tomlplusplus`, `libqrencode`, `libnbtplusplus`
+- Windows System APIs:
+  - Win32 File / Reparse Point API (`CreateFileW`, `DeviceIoControl` with `FSCTL_SET_REPARSE_POINT`) for UAC-free NTFS junctions
+  - Win32 Window & Process Telemetry API (`EnumWindows`, `SetWindowPos`, `SetForegroundWindow`, `SystemParametersInfoW`, `OpenProcess`, `K32GetProcessMemoryInfo`)
+  - Win32 Global Memory API (`GlobalMemoryStatusEx`) for RAM budgeting
+- External Services: Mojang / Microsoft MSA OAuth, Prism Meta (`meta.prismlauncher.org`), Modrinth / CurseForge APIs, GitHub Releases API (updater)
 
-## Build (Windows / MSVC)
+## How to Run
+
+- Installed version: run `MortalLauncher-Windows-MSVC-Setup.exe` and launch `Mortal Launcher` from the Start Menu or install directory.
+- Portable version: extract `MortalLauncher-Windows-MSVC-Portable.zip` (or copy `dist/MortalLauncher-Portable/`) and run `mortallauncher.exe` (keep `portable.txt` beside the executable for self-contained data storage).
+- Multi-session usage: right-click any instance -> `Multi-Launch` (or pick a saved preset under `Launch Preset`), choose accounts or Demo/Offline copy count, and click `Launch Sessions`.
+
+## Build & Package (Windows / MSVC)
 
 ```powershell
 $env:VCPKG_ROOT = "C:\Program Files\Microsoft Visual Studio\18\Community\VC\vcpkg"
 cmake --preset windows_msvc -DCMAKE_C_COMPILER=cl.exe -DCMAKE_CXX_COMPILER=cl.exe -DCMAKE_PREFIX_PATH=C:/Qt/6.10.2/msvc2022_64 -DLauncher_APP_BINARY_NAME=mortallauncher
-cmake --build --preset windows_msvc --config Debug
-```
+cmake --build --preset windows_msvc --config Release
+ctest --test-dir build -C Release -E FileSystem --output-on-failure
 
-## Packaging (Setup, Optional Portable, UPX, GPG)
+# Setup installer + Portable ZIP (dist/MortalLauncher-Windows-MSVC-Setup.exe, dist/MortalLauncher-Windows-MSVC-Portable.zip)
+.\scripts\package.ps1 -EnablePortable
 
-Output files are placed in `dist/` using `scripts/package.ps1` (NSIS 3.13, optional UPX 5.x, optional GnuPG):
-
-```powershell
-# Default Setup installer only (dist/MortalLauncher-Setup.exe + SHA256SUMS.txt)
-.\scripts\package.ps1
-
-# Setup + Portable ZIP + UPX packing (main exe only) + GPG detached signatures (.asc)
+# Optional UPX packing (main exe only) and GPG detached signatures (.asc)
 .\scripts\package.ps1 -EnablePortable -EnableUpx -EnableGpgSign
-
-# Equivalent CMake package target flags
-cmake --preset windows_msvc -DLauncher_PACKAGE_PORTABLE=ON -DLauncher_PACKAGE_UPX=ON -DLauncher_PACKAGE_GPG=ON
-cmake --build build --config Release --target package_bundle
 ```
 
-## Security & Configuration Notes
+## Security & Privacy Notes
 
-- Never commit `.env` files, tokens, or local account files (`accounts.json`); `.env` and `secrets/` are ignored in `.gitignore`.
-- Before public redistribution, replace or clear `Launcher_MSA_CLIENT_ID` and `Launcher_CURSEFORGE_API_KEY` in `CMakeLists.txt` with your own registered keys in accordance with upstream redistribution terms.
+- Never commit `.env` files, API tokens, `accounts.json`, or local rule files (`GEMINI.md`); `.env` and `GEMINI.md` are excluded in `.gitignore`.
+- Before public redistribution, replace or clear `Launcher_MSA_CLIENT_ID` and `Launcher_CURSEFORGE_API_KEY` in `CMakeLists.txt` with your own registered credentials.

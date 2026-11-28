@@ -8,9 +8,11 @@
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSlider>
@@ -19,14 +21,18 @@
 
 #include "Application.h"
 #include "BaseInstance.h"
+#include "HardwareInfo.h"
 #include "minecraft/auth/AccountList.h"
 #include "settings/SettingsObject.h"
 
 MultiLaunchDialog::MultiLaunchDialog(BaseInstance* instance, QWidget* parent)
-    : QDialog(parent), m_instance(instance)
+    : QDialog(parent)
+    , m_instance(instance)
+    , m_totalRamMiB(HardwareInfo::totalRamMiB())
+    , m_availableRamMiB(HardwareInfo::availableRamMiB())
 {
     setWindowTitle(tr("Multi-Account / Multi-Session Launch"));
-    resize(490, 510);
+    resize(530, 680);
 
     auto* mainLayout = new QVBoxLayout(this);
 
@@ -35,6 +41,19 @@ MultiLaunchDialog::MultiLaunchDialog(BaseInstance* instance, QWidget* parent)
         new QLabel(tr("Launch multiple concurrent sessions of \"%1\" sharing the same mods and base configuration.").arg(instName), this);
     headerLabel->setWordWrap(true);
     mainLayout->addWidget(headerLabel);
+
+    auto* presetLayout = new QHBoxLayout();
+    presetLayout->addWidget(new QLabel(tr("Preset:"), this));
+    m_presetCombo = new QComboBox(this);
+    m_presetCombo->setObjectName(QStringLiteral("presetCombo"));
+    m_savePresetBtn = new QPushButton(tr("Save"), this);
+    m_savePresetBtn->setObjectName(QStringLiteral("savePresetBtn"));
+    m_deletePresetBtn = new QPushButton(tr("Delete"), this);
+    m_deletePresetBtn->setObjectName(QStringLiteral("deletePresetBtn"));
+    presetLayout->addWidget(m_presetCombo, 1);
+    presetLayout->addWidget(m_savePresetBtn);
+    presetLayout->addWidget(m_deletePresetBtn);
+    mainLayout->addLayout(presetLayout);
 
     auto* accountsGroup = new QGroupBox(tr("Accounts"), this);
     auto* accountsLayout = new QVBoxLayout(accountsGroup);
@@ -150,6 +169,11 @@ MultiLaunchDialog::MultiLaunchDialog(BaseInstance* instance, QWidget* parent)
     m_autoNumberCheck->setChecked(true);
     optionsForm->addRow(QString(), m_autoNumberCheck);
 
+    m_serverEdit = new QLineEdit(optionsGroup);
+    m_serverEdit->setObjectName(QStringLiteral("serverEdit"));
+    m_serverEdit->setPlaceholderText(tr("Optional server address (e.g. play.example.com:25565)"));
+    optionsForm->addRow(tr("Server address:"), m_serverEdit);
+
     m_windowSizeCombo = new QComboBox(optionsGroup);
     m_windowSizeCombo->setObjectName(QStringLiteral("windowSizeCombo"));
     m_windowSizeCombo->addItem(tr("Instance Default"), QSize());
@@ -166,7 +190,40 @@ MultiLaunchDialog::MultiLaunchDialog(BaseInstance* instance, QWidget* parent)
     m_delaySpin->setToolTip(tr("Delay between queuing consecutive sessions."));
     optionsForm->addRow(tr("Launch interval:"), m_delaySpin);
 
+    auto* ramRowWidget = new QWidget(optionsGroup);
+    auto* ramRowLayout = new QHBoxLayout(ramRowWidget);
+    ramRowLayout->setContentsMargins(0, 0, 0, 0);
+    m_autoCapRamCheck = new QCheckBox(tr("Auto-cap RAM per session"), ramRowWidget);
+    m_autoCapRamCheck->setObjectName(QStringLiteral("autoCapRamCheck"));
+    m_ramCapSpin = new QSpinBox(ramRowWidget);
+    m_ramCapSpin->setObjectName(QStringLiteral("ramCapSpin"));
+    m_ramCapSpin->setRange(512, 65536);
+    m_ramCapSpin->setSingleStep(256);
+    m_ramCapSpin->setSuffix(tr(" MiB"));
+    m_ramCapSpin->setValue(configuredInstanceMaxRamMiB());
+    m_ramCapSpin->setEnabled(false);
+    ramRowLayout->addWidget(m_autoCapRamCheck, 1);
+    ramRowLayout->addWidget(m_ramCapSpin, 0);
+    optionsForm->addRow(tr("Memory limit:"), ramRowWidget);
+
+    m_isolateSavesCheck = new QCheckBox(tr("Isolate saves per overlay session (prevent world lock conflicts)"), optionsGroup);
+    m_isolateSavesCheck->setObjectName(QStringLiteral("isolateSavesCheck"));
+    optionsForm->addRow(QString(), m_isolateSavesCheck);
+
+    m_autoTileCheck = new QCheckBox(tr("Auto-tile launched game windows across screen"), optionsGroup);
+    m_autoTileCheck->setObjectName(QStringLiteral("autoTileCheck"));
+    optionsForm->addRow(QString(), m_autoTileCheck);
+
+    m_autoRestartCheck = new QCheckBox(tr("Auto-restart crashed sessions (up to 3 retries)"), optionsGroup);
+    m_autoRestartCheck->setObjectName(QStringLiteral("autoRestartCheck"));
+    optionsForm->addRow(QString(), m_autoRestartCheck);
+
     mainLayout->addWidget(optionsGroup);
+
+    m_ramWarningLabel = new QLabel(this);
+    m_ramWarningLabel->setObjectName(QStringLiteral("ramWarningLabel"));
+    m_ramWarningLabel->setWordWrap(true);
+    mainLayout->addWidget(m_ramWarningLabel);
 
     m_summaryLabel = new QLabel(this);
     m_summaryLabel->setWordWrap(true);
@@ -178,33 +235,83 @@ MultiLaunchDialog::MultiLaunchDialog(BaseInstance* instance, QWidget* parent)
     buttonBox->button(QDialogButtonBox::Cancel)->setText(tr("Cancel"));
     mainLayout->addWidget(buttonBox);
 
+    connect(m_presetCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, &MultiLaunchDialog::onPresetSelected);
+    connect(m_savePresetBtn, &QPushButton::clicked, this, &MultiLaunchDialog::onSavePresetClicked);
+    connect(m_deletePresetBtn, &QPushButton::clicked, this, &MultiLaunchDialog::onDeletePresetClicked);
+
     connect(m_selectAllBtn, &QPushButton::clicked, this, &MultiLaunchDialog::selectAllAccounts);
     connect(m_clearBtn, &QPushButton::clicked, this, &MultiLaunchDialog::clearSelectedAccounts);
     connect(m_accountList, &QListWidget::itemChanged, this, [this] {
         updateModeControls();
+        updateRamAutoCap();
         updateSummary();
     });
     connect(m_copiesSlider, &QSlider::valueChanged, this, [this](int value) {
         QSignalBlocker blocker(m_copiesSpin);
         m_copiesSpin->setValue(value);
+        updateRamAutoCap();
         updateSummary();
     });
     connect(m_copiesSpin, qOverload<int>(&QSpinBox::valueChanged), this, [this](int value) {
         QSignalBlocker blocker(m_copiesSlider);
         m_copiesSlider->setValue(value);
+        updateRamAutoCap();
         updateSummary();
     });
     connect(m_modeCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
         updateModeControls();
+        updateRamAutoCap();
         updateSummary();
     });
     connect(m_offlineNameEdit, &QLineEdit::textChanged, this, &MultiLaunchDialog::updateSummary);
     connect(m_autoNumberCheck, &QCheckBox::toggled, this, &MultiLaunchDialog::updateSummary);
-    connect(buttonBox, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(m_autoCapRamCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        m_ramCapSpin->setEnabled(checked);
+        updateRamAutoCap();
+        updateSummary();
+    });
+    connect(m_ramCapSpin, qOverload<int>(&QSpinBox::valueChanged), this, &MultiLaunchDialog::updateSummary);
+    connect(buttonBox, &QDialogButtonBox::accepted, this, &MultiLaunchDialog::accept);
     connect(buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
+    reloadPresets();
     updateModeControls();
+    updateRamAutoCap();
     updateSummary();
+}
+
+void MultiLaunchDialog::accept()
+{
+    QString err;
+    const QString server = serverAddress();
+    if (!server.isEmpty() && !MultiLaunchOptions::parseServerTarget(server, &err)) {
+        QMessageBox::warning(this, tr("Invalid Server Address"), err);
+        m_serverEdit->setFocus();
+        return;
+    }
+    QDialog::accept();
+}
+
+int MultiLaunchDialog::configuredInstanceMaxRamMiB() const
+{
+    if (m_instance && m_instance->settings()) {
+        const int maxMem = m_instance->settings()->get("MaxMemAlloc").toInt();
+        if (maxMem > 0) {
+            return qMax(512, maxMem);
+        }
+    }
+    return 4096;
+}
+
+int MultiLaunchDialog::effectiveSessionCount() const
+{
+    const int copies = m_copiesSpin ? m_copiesSpin->value() : 1;
+    if (selectedLaunchMode() == LaunchMode::Demo) {
+        return copies;
+    }
+    const auto checked = selectedAccounts();
+    const int accountCount = checked.isEmpty() ? 1 : static_cast<int>(checked.size());
+    return accountCount * copies;
 }
 
 QList<MinecraftAccountPtr> MultiLaunchDialog::selectedAccounts() const
@@ -261,6 +368,210 @@ QSize MultiLaunchDialog::windowSizeOverride() const
     return m_windowSizeCombo ? m_windowSizeCombo->currentData().toSize() : QSize();
 }
 
+QString MultiLaunchDialog::serverAddress() const
+{
+    return m_serverEdit ? m_serverEdit->text().trimmed() : QString();
+}
+
+int MultiLaunchDialog::maxMemOverrideMiB() const
+{
+    if (m_autoCapRamCheck && m_autoCapRamCheck->isChecked() && m_ramCapSpin) {
+        return m_ramCapSpin->value();
+    }
+    return 0;
+}
+
+bool MultiLaunchDialog::isolateSaves() const
+{
+    return m_isolateSavesCheck && m_isolateSavesCheck->isChecked();
+}
+
+bool MultiLaunchDialog::autoTileWindows() const
+{
+    return m_autoTileCheck && m_autoTileCheck->isChecked();
+}
+
+bool MultiLaunchDialog::autoRestartOnCrash() const
+{
+    return m_autoRestartCheck && m_autoRestartCheck->isChecked();
+}
+
+MultiLaunchOptions MultiLaunchDialog::options() const
+{
+    MultiLaunchOptions opts;
+    opts.accounts = selectedAccounts();
+    opts.copiesPerAccount = copiesPerAccount();
+    opts.mode = selectedLaunchMode();
+    opts.staggerDelayMs = staggerDelayMs();
+    opts.serverAddress = serverAddress();
+    opts.targetToJoin = MultiLaunchOptions::parseServerTarget(opts.serverAddress);
+    opts.offlineName = offlineName();
+    opts.autoNumberOfflineNames = autoNumberOfflineNames();
+    opts.windowSizeOverride = windowSizeOverride();
+    opts.maxMemOverrideMiB = maxMemOverrideMiB();
+    opts.isolateSaves = isolateSaves();
+    opts.autoTileWindows = autoTileWindows();
+    opts.autoRestartOnCrash = autoRestartOnCrash();
+    return opts;
+}
+
+void MultiLaunchDialog::reloadPresets(const QString& selectName)
+{
+    QSignalBlocker blocker(m_presetCombo);
+    m_presetCombo->clear();
+    m_presetCombo->addItem(tr("(Custom / Unsaved)"));
+    m_presets.clear();
+
+    if (m_instance) {
+        m_presets = MultiLaunchPreset::loadPresets(m_instance->instanceRoot());
+        for (const MultiLaunchPreset& preset : m_presets) {
+            m_presetCombo->addItem(preset.name, preset.name);
+        }
+    }
+
+    int targetIdx = 0;
+    if (!selectName.isEmpty()) {
+        const int found = m_presetCombo->findData(selectName);
+        if (found >= 0) {
+            targetIdx = found;
+        }
+    }
+    m_presetCombo->setCurrentIndex(targetIdx);
+
+    const bool hasInst = m_instance != nullptr;
+    m_savePresetBtn->setEnabled(hasInst);
+    m_deletePresetBtn->setEnabled(hasInst && targetIdx > 0);
+}
+
+void MultiLaunchDialog::applyPreset(const MultiLaunchPreset& preset)
+{
+    const int modeIdx = m_modeCombo->findData(static_cast<int>(preset.mode));
+    if (modeIdx >= 0) {
+        QSignalBlocker mb(m_modeCombo);
+        m_modeCombo->setCurrentIndex(modeIdx);
+    }
+
+    {
+        QSignalBlocker sb(m_copiesSlider);
+        QSignalBlocker sp(m_copiesSpin);
+        m_copiesSlider->setValue(preset.copiesPerAccount);
+        m_copiesSpin->setValue(preset.copiesPerAccount);
+    }
+
+    auto* accounts = APPLICATION_DYN ? APPLICATION_DYN->accounts() : nullptr;
+    if (accounts) {
+        QSignalBlocker lb(m_accountList);
+        for (int row = 0; row < m_accountList->count(); ++row) {
+            auto* item = m_accountList->item(row);
+            if (!item || !(item->flags() & Qt::ItemIsUserCheckable)) {
+                continue;
+            }
+            bool ok = false;
+            const int accIdx = item->data(Qt::UserRole).toInt(&ok);
+            bool check = false;
+            if (ok && accIdx >= 0 && accIdx < accounts->count()) {
+                const auto acc = accounts->at(accIdx);
+                if (acc && (preset.accountIds.contains(acc->profileId()) || preset.accountIds.contains(acc->internalId()))) {
+                    check = true;
+                }
+            }
+            item->setCheckState(check ? Qt::Checked : Qt::Unchecked);
+        }
+    }
+
+    m_offlineNameEdit->setText(preset.offlineName);
+    m_autoNumberCheck->setChecked(preset.autoNumberOfflineNames);
+    m_serverEdit->setText(preset.serverAddress);
+    m_delaySpin->setValue(preset.staggerDelayMs);
+
+    int sizeIdx = 0;
+    for (int i = 0; i < m_windowSizeCombo->count(); ++i) {
+        if (m_windowSizeCombo->itemData(i).toSize() == preset.windowSizeOverride) {
+            sizeIdx = i;
+            break;
+        }
+    }
+    m_windowSizeCombo->setCurrentIndex(sizeIdx);
+
+    {
+        QSignalBlocker rb(m_autoCapRamCheck);
+        QSignalBlocker rsb(m_ramCapSpin);
+        const bool hasRamOverride = preset.maxMemOverrideMiB > 0;
+        m_autoCapRamCheck->setChecked(hasRamOverride);
+        m_ramCapSpin->setEnabled(hasRamOverride);
+        m_ramCapSpin->setValue(hasRamOverride ? preset.maxMemOverrideMiB : configuredInstanceMaxRamMiB());
+    }
+
+    m_isolateSavesCheck->setChecked(preset.isolateSaves);
+    m_autoTileCheck->setChecked(preset.autoTileWindows);
+    m_autoRestartCheck->setChecked(preset.autoRestartOnCrash);
+
+    updateModeControls();
+    updateSummary();
+}
+
+void MultiLaunchDialog::onPresetSelected(int index)
+{
+    m_deletePresetBtn->setEnabled(m_instance != nullptr && index > 0);
+    if (index <= 0 || index - 1 >= m_presets.size()) {
+        return;
+    }
+    applyPreset(m_presets.at(index - 1));
+}
+
+void MultiLaunchDialog::onSavePresetClicked()
+{
+    if (!m_instance) {
+        return;
+    }
+    const QString suggested =
+        m_presetCombo->currentIndex() > 0 ? m_presetCombo->currentText() : QString("Multi-%1").arg(effectiveSessionCount());
+    bool ok = false;
+    const QString rawName =
+        QInputDialog::getText(this, tr("Save Multi-Launch Preset"), tr("Preset name:"), QLineEdit::Normal, suggested, &ok);
+    if (!ok) {
+        return;
+    }
+    const QString cleanName = MultiLaunchPreset::sanitizePresetName(rawName);
+    if (cleanName.isEmpty()) {
+        QMessageBox::warning(this, tr("Invalid Preset Name"), tr("Please enter a valid non-empty preset name."));
+        return;
+    }
+
+    const MultiLaunchPreset preset = MultiLaunchPreset::fromOptions(cleanName, options());
+    bool replaced = false;
+    for (int i = 0; i < m_presets.size(); ++i) {
+        if (m_presets.at(i).name.compare(cleanName, Qt::CaseInsensitive) == 0) {
+            m_presets[i] = preset;
+            replaced = true;
+            break;
+        }
+    }
+    if (!replaced) {
+        m_presets.append(preset);
+    }
+
+    if (!MultiLaunchPreset::savePresets(m_instance->instanceRoot(), m_presets)) {
+        QMessageBox::warning(this, tr("Save Failed"), tr("Could not write preset configuration file."));
+        return;
+    }
+    reloadPresets(cleanName);
+}
+
+void MultiLaunchDialog::onDeletePresetClicked()
+{
+    if (!m_instance || m_presetCombo->currentIndex() <= 0) {
+        return;
+    }
+    const int presetIdx = m_presetCombo->currentIndex() - 1;
+    if (presetIdx < 0 || presetIdx >= m_presets.size()) {
+        return;
+    }
+    m_presets.removeAt(presetIdx);
+    MultiLaunchPreset::savePresets(m_instance->instanceRoot(), m_presets);
+    reloadPresets();
+}
+
 void MultiLaunchDialog::selectAllAccounts()
 {
     for (int row = 0; row < m_accountList->count(); ++row) {
@@ -313,14 +624,50 @@ void MultiLaunchDialog::updateModeControls()
     }
 }
 
+void MultiLaunchDialog::updateRamAutoCap()
+{
+    if (!m_autoCapRamCheck || !m_autoCapRamCheck->isChecked() || !m_ramCapSpin) {
+        return;
+    }
+    const int recommended = MultiLaunchOptions::recommendedSafeSessionRamMiB(m_totalRamMiB, m_availableRamMiB, effectiveSessionCount(),
+                                                                            configuredInstanceMaxRamMiB());
+    QSignalBlocker blocker(m_ramCapSpin);
+    m_ramCapSpin->setValue(recommended);
+}
+
 void MultiLaunchDialog::updateSummary()
 {
     const LaunchMode mode = selectedLaunchMode();
     const auto checked = selectedAccounts();
     const int copies = m_copiesSpin->value();
+    const int totalSessions = effectiveSessionCount();
 
     if (m_copiesLabel) {
         m_copiesLabel->setText(checked.size() > 1 ? tr("Copies per account:") : tr("Launch count:"));
+    }
+
+    const int perSessionMiB = (m_autoCapRamCheck && m_autoCapRamCheck->isChecked() && m_ramCapSpin) ? m_ramCapSpin->value()
+                                                                                                     : configuredInstanceMaxRamMiB();
+    const uint64_t estimatedMiB = static_cast<uint64_t>(totalSessions) * static_cast<uint64_t>(perSessionMiB);
+    const bool overBudget = MultiLaunchOptions::computeRamBudgetWarning(m_availableRamMiB, m_totalRamMiB, totalSessions, perSessionMiB);
+    if (m_ramWarningLabel) {
+        if (overBudget) {
+            m_ramWarningLabel->setText(
+                tr("RAM Warning: %1 sessions x %2 MiB = %3 MiB may exceed safe memory (Free: %4 MiB / Total: %5 MiB).")
+                    .arg(totalSessions)
+                    .arg(perSessionMiB)
+                    .arg(estimatedMiB)
+                    .arg(m_availableRamMiB)
+                    .arg(m_totalRamMiB));
+            m_ramWarningLabel->setStyleSheet(QStringLiteral("color: #f59e0b; font-weight: bold;"));
+        } else {
+            m_ramWarningLabel->setText(tr("Estimated RAM: %1 MiB (%2 MiB/session) | Free: %3 MiB / Total: %4 MiB")
+                                           .arg(estimatedMiB)
+                                           .arg(perSessionMiB)
+                                           .arg(m_availableRamMiB)
+                                           .arg(m_totalRamMiB));
+            m_ramWarningLabel->setStyleSheet(QStringLiteral("color: #94a3b8;"));
+        }
     }
 
     if (mode == LaunchMode::Demo) {
@@ -334,7 +681,6 @@ void MultiLaunchDialog::updateSummary()
     }
 
     const int accountCount = checked.isEmpty() ? 1 : static_cast<int>(checked.size());
-    const int total = accountCount * copies;
 
     if (checked.isEmpty()) {
         if (mode == LaunchMode::Offline) {
@@ -343,15 +689,15 @@ void MultiLaunchDialog::updateSummary()
             if (copies > 1 && autoNumberOfflineNames()) {
                 extra = tr(" (%1_1 .. %1_%2)").arg(base).arg(copies);
             }
-            m_summaryLabel->setText(tr("Total: %1 Offline session(s) using default/selected account%2.").arg(total).arg(extra));
+            m_summaryLabel->setText(tr("Total: %1 Offline session(s) using default/selected account%2.").arg(totalSessions).arg(extra));
         } else {
-            m_summaryLabel->setText(tr("Total: %1 session(s) using default/prompted account.").arg(total));
+            m_summaryLabel->setText(tr("Total: %1 session(s) using default/prompted account.").arg(totalSessions));
         }
     } else if (checked.size() == 1) {
         const QString name = checked.front()->profileName().isEmpty() ? tr("Selected Account") : checked.front()->profileName();
-        m_summaryLabel->setText(tr("Total: %1 session(s) on account \"%2\".").arg(total).arg(name));
+        m_summaryLabel->setText(tr("Total: %1 session(s) on account \"%2\".").arg(totalSessions).arg(name));
     } else {
         m_summaryLabel->setText(
-            tr("Total: %1 session(s) across %2 selected account(s) (%3 each).").arg(total).arg(accountCount).arg(copies));
+            tr("Total: %1 session(s) across %2 selected account(s) (%3 each).").arg(totalSessions).arg(accountCount).arg(copies));
     }
 }

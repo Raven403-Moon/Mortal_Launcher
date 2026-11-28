@@ -56,6 +56,7 @@
 class LaunchController;
 class LaunchPrepGate;
 class LaunchTask;
+struct MultiLaunchOptions;
 class LocalPeer;
 class InstanceWindow;
 class MainWindow;
@@ -226,6 +227,7 @@ class Application : public QApplication {
                 shared_qobject_ptr<MinecraftAccount> accountToUse = nullptr,
                 const QString& offlineName = QString(),
                 const QSize& windowSizeOverride = QSize());
+    bool launchMultiple(BaseInstance* instance, const MultiLaunchOptions& options);
     bool launchMultiple(BaseInstance* instance,
                         const QList<shared_qobject_ptr<MinecraftAccount>>& accounts,
                         int copiesPerAccount = 1,
@@ -235,6 +237,7 @@ class Application : public QApplication {
                         const QString& offlineName = QString(),
                         bool autoNumberOfflineNames = true,
                         const QSize& windowSizeOverride = QSize());
+    int tileInstanceWindows(BaseInstance* instance);
     bool kill(BaseInstance* instance);
     bool killSession(BaseInstance* instance, LaunchTask* task);
     void closeCurrentWindow();
@@ -299,7 +302,22 @@ class Application : public QApplication {
     struct InstanceXtras {
         InstanceWindow* window = nullptr;
         std::vector<std::unique_ptr<LaunchController>> controllers;
+        bool killAllInProgress = false;
+        quint64 launchBatchGeneration = 0;
+        int autoTileAttempts = 0;
+        QList<qint64> lastTiledPids;
     };
+    bool launchSession(BaseInstance* instance,
+                       LaunchMode mode,
+                       std::shared_ptr<MinecraftTarget> targetToJoin,
+                       shared_qobject_ptr<MinecraftAccount> accountToUse,
+                       const QString& offlineName,
+                       const QSize& windowSizeOverride,
+                       int maxMemOverrideMiB,
+                       bool isolateSaves,
+                       int autoRestartRemaining,
+                       bool autoTileBatch);
+    void scheduleAutoTileForInstance(const QString& instanceId, bool resetAttempts);
     std::map<QString, InstanceXtras> m_instanceExtras;
     mutable QMutex m_instanceExtrasMutex;
 
